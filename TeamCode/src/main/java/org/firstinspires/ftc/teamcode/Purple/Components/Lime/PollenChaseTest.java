@@ -30,16 +30,16 @@ import java.util.Locale;
 public class PollenChaseTest extends PurpleOpMode
 {
 	public static double TURN_KP = 0.02;
-	public static double DRIVE_KP = 0.03;
-	public static double DRIVE_PRED_GAIN = 0.02;
-	public static double TX_TOLERANCE = 2.0;
+	public static double DRIVE_KP = -0.03;
+	public static double DRIVE_PRED_GAIN = -0.055;
+	public static double TX_TOLERANCE = 3.0;
 	public static double STOP_DIST_IN = 14.0;
-	public static double MAX_POWER = 1.0;
+	public static double MAX_POWER = 0.6;
 	public static double SEARCH_SPIN_POWER = 0.20;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double REVERSE_TURN = -1.0;
 
-	public static double CAMERA_HEIGHT_IN = 13.0;
+	public static double CAMERA_HEIGHT_IN = 14.5;
 	public static double TARGET_HEIGHT_IN = 1.8;
 	public static double CAMERA_PITCH_DEG = 45.0;
 	public static int PIPELINE_INDEX = 1;
