@@ -71,15 +71,16 @@ public class PurpleDrive
 
 	// --- Chase Drive Constants & State ---
 	public static double TURN_KP = 0.02;
-	public static double DRIVE_KP = 0.2;
-	public static double TX_TOLERANCE = 2.0;
+	public static double DRIVE_KP = 0.03;
+	public static double DRIVE_PRED_GAIN = 0.055;
+	public static double TX_TOLERANCE = 3.0;
 	public static double STOP_DIST_IN = 14.0;
-	public static double MAX_POWER = 0.8;
+	public static double MAX_POWER = 0.6;
 	public static double SEARCH_SPIN_POWER = 0.20;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double REVERSE_TURN = -1.0;
 
-	public static double CAMERA_HEIGHT_IN = 13.0;
+	public static double CAMERA_HEIGHT_IN = 14.5;
 	public static double TARGET_HEIGHT_IN = 1.8;
 	public static double CAMERA_PITCH_DEG = 45.0;
 	public static int PIPELINE_INDEX = 1;
@@ -90,17 +91,17 @@ public class PurpleDrive
 
 	private double lastSeenTime = -10.0;
 	private double lastTx = 0.0;
-	private double lastTy = 0.0;
+	private double lastDist = 0.0;
 	private double lastUpdateTime = 0.0;
 	private double txVelocity = 0.0;
-	private double tyVelocity = 0.0;
+	private double distVelocity = 0.0;
 	private double lastTurn = 0.0;
 	private double lastForward = 0.0;
 
 	// Runtime tuning state for Chase mode
 	private int tuneParamIndex = 0;
 	private static final String[] TUNE_PARAM_NAMES = {
-			"TURN_KP", "DRIVE_KP", "TX_TOLERANCE", "STOP_DIST_IN",
+			"TURN_KP", "DRIVE_KP", "DRIVE_PRED_GAIN", "TX_TOLERANCE", "STOP_DIST_IN",
 			"MAX_POWER", "SEARCH_SPIN_POWER", "TX_ALIGN_THRESHOLD", "REVERSE_TURN", "CAMERA_PITCH_DEG"
 	};
 	private double stepSize = 0.005;
@@ -539,30 +540,40 @@ public class PurpleDrive
 			lastSeenTime = currentTime;
 			double tx = result.getTx();
 			double ty = result.getTy();
-			double dist = distanceToBall(ty);
+			double rawDist = distanceToBall(ty);
 
 			double dt = lastUpdateTime > 0.0 ? Math.max(0.01, currentTime - lastUpdateTime) : 0.02;
-			txVelocity = (tx - lastTx) / dt;
-			tyVelocity = (ty - lastTy) / dt;
 
-			lastTx = tx;
-			lastTy = ty;
+			// Low-Pass Filter on tx and dist to remove camera noise and eliminate motor jitter
+			double alpha = 0.35;
+			double txFiltered = (lastUpdateTime > 0.0) ? (alpha * tx + (1.0 - alpha) * lastTx) : tx;
+			double distFiltered = (lastUpdateTime > 0.0) ? (alpha * rawDist + (1.0 - alpha) * lastDist) : rawDist;
+
+			// Velocity estimation on filtered signals
+			txVelocity = (txFiltered - lastTx) / dt;
+			distVelocity = (distFiltered - lastDist) / dt;
+
+			lastTx = txFiltered;
+			lastDist = distFiltered;
 			lastUpdateTime = currentTime;
 
-			double turn = clip(tx * TURN_KP * REVERSE_TURN);
-			double distError = dist - STOP_DIST_IN;
-			// FIX: forward must be POSITIVE when we need to move closer.
-			double forward = (Math.abs(tx) < TX_ALIGN_THRESHOLD) ? clip(distError * DRIVE_KP) : 0.0;
+			// Turning equation (positive TURN_KP, REVERSE_TURN defaults to -1.0)
+			double turn = clip(txFiltered * TURN_KP * REVERSE_TURN);
+
+			// Forward driving equation (positive DRIVE_KP)
+			double distError = distFiltered - STOP_DIST_IN;
+			double alignmentFactor = MathUtil.clamp(1.0 - (Math.abs(txFiltered) / 30.0), 0.15, 1.0);
+			double forward = clip(distError * DRIVE_KP * alignmentFactor);
 
 			lastTurn = turn;
 			lastForward = forward;
 
-			drive(-forward, 0.0, turn);
+			drive(forward, 0.0, turn);
 
-			boolean centeredAndAtDistance = Math.abs(tx) < TX_TOLERANCE && Math.abs(distError) <= 2.0;
+			boolean centeredAndAtDistance = Math.abs(txFiltered) < TX_TOLERANCE && Math.abs(distError) <= 2.0;
 
-			if (AUTO_INTAKE && (dist <= STOP_DIST_IN + 4.0)
-					&& (Math.abs(tx) < TX_ALIGN_THRESHOLD) && vaccum != null)
+			if (AUTO_INTAKE && (distFiltered <= STOP_DIST_IN + 4.0)
+					&& (Math.abs(txFiltered) < TX_ALIGN_THRESHOLD) && vaccum != null)
 			{
 				vaccum.setPower(1.0);
 			}
@@ -577,7 +588,7 @@ public class PurpleDrive
 			{
 				double decay = Math.max(0.0, 1.0 - (timeSinceLost / 1.5));
 				double predTurn = clip(lastTurn + (txVelocity * 0.005 * REVERSE_TURN));
-				double predForward = clip(lastForward + (tyVelocity * 0.002));
+				double predForward = clip(Math.max(0.0, lastForward) + (distVelocity * DRIVE_PRED_GAIN));
 
 				drive(predForward * decay, 0.0, predTurn * decay);
 			}
@@ -638,13 +649,14 @@ public class PurpleDrive
 			{
 				case 0: TURN_KP = Math.max(0.0, TURN_KP + change); break;
 				case 1: DRIVE_KP = Math.max(0.0, DRIVE_KP + change); break;
-				case 2: TX_TOLERANCE = Math.max(0.1, TX_TOLERANCE + change); break;
-				case 3: STOP_DIST_IN = Math.max(0.0, STOP_DIST_IN + change); break;
-				case 4: MAX_POWER = MathUtil.clamp(MAX_POWER + change, 0.05, 1.0); break;
-				case 5: SEARCH_SPIN_POWER = MathUtil.clamp(SEARCH_SPIN_POWER + change, -1.0, 1.0); break;
-				case 6: TX_ALIGN_THRESHOLD = Math.max(1.0, TX_ALIGN_THRESHOLD + change); break;
-				case 7: REVERSE_TURN = (REVERSE_TURN > 0.0) ? -1.0 : 1.0; break;
-				case 8: CAMERA_PITCH_DEG = MathUtil.clamp(CAMERA_PITCH_DEG + change, -45.0, 85.0); break;
+				case 2: DRIVE_PRED_GAIN = Math.max(0.0, DRIVE_PRED_GAIN + change); break;
+				case 3: TX_TOLERANCE = Math.max(0.1, TX_TOLERANCE + change); break;
+				case 4: STOP_DIST_IN = Math.max(0.0, STOP_DIST_IN + change); break;
+				case 5: MAX_POWER = MathUtil.clamp(MAX_POWER + change, 0.05, 1.0); break;
+				case 6: SEARCH_SPIN_POWER = MathUtil.clamp(SEARCH_SPIN_POWER + change, -1.0, 1.0); break;
+				case 7: TX_ALIGN_THRESHOLD = Math.max(1.0, TX_ALIGN_THRESHOLD + change); break;
+				case 8: REVERSE_TURN = (REVERSE_TURN > 0.0) ? -1.0 : 1.0; break;
+				case 9: CAMERA_PITCH_DEG = MathUtil.clamp(CAMERA_PITCH_DEG + change, -45.0, 85.0); break;
 			}
 		}
 
@@ -652,13 +664,14 @@ public class PurpleDrive
 		{
 			TURN_KP = 0.02;
 			DRIVE_KP = 0.03;
-			TX_TOLERANCE = 2.0;
+			DRIVE_PRED_GAIN = 0.055;
+			TX_TOLERANCE = 3.0;
 			STOP_DIST_IN = 14.0;
-			MAX_POWER = 0.5;
+			MAX_POWER = 0.6;
 			SEARCH_SPIN_POWER = 0.20;
 			TX_ALIGN_THRESHOLD = 10.0;
-			REVERSE_TURN = 1.0;
-			CAMERA_PITCH_DEG = 20.0;
+			REVERSE_TURN = -1.0;
+			CAMERA_PITCH_DEG = 45.0;
 		}
 	}
 
