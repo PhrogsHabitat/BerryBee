@@ -2,12 +2,14 @@ repositories {
     mavenCentral()
     google()
     maven {
+        url = "https://maven.jitpack.io"
+    }
+    maven {
         url = "https://mymaven.bylazar.com/releases"
     }
     maven {
         url = "https://repo.dairy.foundation/releases"
     }
-
 }
 
 dependencies {
@@ -23,10 +25,9 @@ dependencies {
     implementation 'com.pedropathing.ivy:pedro:1.1.1'
     implementation 'com.pedropathing:revhub:3.0.2'
     implementation 'com.pedropathing:tuning:1.0.0'
-    implementation "com.bylazar:fullpanels:1.0.19"
+    implementation 'com.bylazar:fullpanels:1.0.19'
     implementation 'org.ftclib.ftclib:core:2.1.1'
-
-
-
+    implementation 'dev.frozenmilk.sinister:Sloth:0.3.2'
 }
+
 

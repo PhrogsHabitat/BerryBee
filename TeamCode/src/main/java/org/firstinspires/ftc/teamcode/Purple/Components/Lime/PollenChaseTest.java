@@ -53,19 +53,26 @@ public class PollenChaseTest extends PurpleOpMode
 	public static double AVOID_GAIN = 0.6;
 
 	/**
-	 * Represents a square obstacle on the field.
+	 * Represents a rectangular obstacle on the field centered at (x, y).
 	 */
 	public static class Obstacle
 	{
 		public double x;
 		public double y;
 		public double width;
+		public double height;
 
-		public Obstacle (double x, double y, double width)
+		public Obstacle (double x, double y, double width, double height)
 		{
 			this.x = x;
 			this.y = y;
 			this.width = width;
+			this.height = height;
+		}
+
+		public Obstacle (double x, double y, double size)
+		{
+			this(x, y, size, size);
 		}
 
 		public double getMinX ()
@@ -80,12 +87,12 @@ public class PollenChaseTest extends PurpleOpMode
 
 		public double getMinY ()
 		{
-			return y - width / 2.0;
+			return y - height / 2.0;
 		}
 
 		public double getMaxY ()
 		{
-			return y + width / 2.0;
+			return y + height / 2.0;
 		}
 	}
 
@@ -157,15 +164,20 @@ public class PollenChaseTest extends PurpleOpMode
 		LimeUtil.start(hardwareMap, 100);
 		LimeUtil.setPipeline(PIPELINE_INDEX);
 
-		// Add default field obstacles (X, Y, width in inches)
-		obstacles.add(new Obstacle(2.7, 47, 15));
+		// Add default field obstacles (X, Y, width, height in inches)
+		obstacles.add(new Obstacle(47, 70.5, 15, 36.5));
 
 		DebugUtil.setTelemetry(telemetry);
 	}
 
-	public void addObstacle(double x, double y, double width)
+	public void addObstacle(double x, double y, double width, double height)
 	{
-		obstacles.add(new Obstacle(x, y, width));
+		obstacles.add(new Obstacle(x, y, width, height));
+	}
+
+	public void addObstacle(double x, double y, double size)
+	{
+		obstacles.add(new Obstacle(x, y, size, size));
 	}
 
 	public void clearObstacles()
@@ -260,6 +272,7 @@ public class PollenChaseTest extends PurpleOpMode
 		}
 		else
 		{
+			// Gamepad Y axis is negative when pushed forward in FTC
 			double rawForward = -gamepad1.left_stick_y;
 			double rawStrafe = -gamepad1.left_stick_x;
 			double turn = -gamepad1.right_stick_x * Constants.DRIVE_POWER_SCALE;
@@ -366,8 +379,7 @@ public class PollenChaseTest extends PurpleOpMode
 
 		if (!fallback && follower != null)
 		{
-			// Note: Pedro ManualDrive requires -forward so positive forward moves the robot forward
-			ManualDrive.driveOrHold(follower, -safeForward, safeStrafe, turn);
+			ManualDrive.driveOrHold(follower, safeForward, safeStrafe, turn);
 		}
 		else
 		{
@@ -421,8 +433,9 @@ public class PollenChaseTest extends PurpleOpMode
 		for (Obstacle obs : obstacles)
 		{
 			double halfW = obs.width / 2.0;
+			double halfH = obs.height / 2.0;
 			double closestX = MathUtil.clamp(rx, obs.x - halfW, obs.x + halfW);
-			double closestY = MathUtil.clamp(ry, obs.y - halfW, obs.y + halfW);
+			double closestY = MathUtil.clamp(ry, obs.y - halfH, obs.y + halfH);
 
 			double vecX = rx - closestX;
 			double vecY = ry - closestY;
@@ -438,8 +451,14 @@ public class PollenChaseTest extends PurpleOpMode
 				}
 				else
 				{
-					nx = cosH;
-					ny = sinH;
+					// Robot is on/inside the obstacle boundary — push away from
+					// the obstacle centre instead of using heading (which could
+					// be pointing straight into the obstacle).
+					double dx = rx - obs.x;
+					double dy = ry - obs.y;
+					double d = Math.hypot(dx, dy);
+					if (d > 0.001) { nx = dx / d; ny = dy / d; }
+					else            { nx = cosH;  ny = sinH; }
 					dist = 0.001;
 				}
 
@@ -559,6 +578,7 @@ public class PollenChaseTest extends PurpleOpMode
 		DebugUtil.logAdd("[TARGET] VALID: " + hasTarget + " | TX: " + String.format(Locale.US, "%.2f deg", tx) + " | TY: " + String.format(Locale.US, "%.2f deg", ty));
 		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", STOP_DIST_IN) + ")");
 		DebugUtil.logAdd("[OBSTACLES] COUNT: " + obstacles.size() + " | AVOIDANCE: " + (AVOID_OBSTACLES ? "ENABLED" : "DISABLED"));
+		DebugUtil.logAdd("[INPUT] Stick Y: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_y) + " | Stick X: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_x));
 
 		DebugUtil.logAdd("--- RUNTIME TUNING (Driver 2 D-Pad & Bumpers) ---");
 		DebugUtil.logAdd("SELECTED: > " + TUNE_PARAM_NAMES[tuneParamIndex] + " < (Step: " + stepSize + ")");
@@ -572,14 +592,13 @@ public class PollenChaseTest extends PurpleOpMode
 	{
 		Pose pose = follower != null ? follower.pose() : null;
 
-		// Render Square Obstacles on Panels Field Map
+		// Render Rectangular Obstacles on Panels Field Map
 		for (Obstacle obs : obstacles)
 		{
-			double halfW = obs.width / 2.0;
-			double minX = obs.x - halfW;
-			double maxX = obs.x + halfW;
-			double minY = obs.y - halfW;
-			double maxY = obs.y + halfW;
+			double minX = obs.getMinX();
+			double maxX = obs.getMaxX();
+			double minY = obs.getMinY();
+			double maxY = obs.getMaxY();
 
 			panelsField.setStyle(obstacleStyle);
 			panelsField.moveCursor(minX, minY);

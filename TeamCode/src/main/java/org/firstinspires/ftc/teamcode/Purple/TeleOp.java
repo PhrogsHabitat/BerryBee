@@ -435,7 +435,7 @@ public class TeleOp extends PurpleOpMode
 	{
 		if (driver2.isPressed("y"))
 		{
-			vaccum.setPower(1.0);
+			vaccum.setPower(0.6);
 		}
 		else if (driver2.isPressed("x"))
 		{
