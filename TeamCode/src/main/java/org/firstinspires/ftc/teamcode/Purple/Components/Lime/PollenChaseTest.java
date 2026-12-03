@@ -41,16 +41,16 @@ public class PollenChaseTest extends PurpleOpMode
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double REVERSE_TURN = -1.0;
 
-	public static double CAMERA_HEIGHT_IN = 14.5;
+	public static double CAMERA_HEIGHT_IN = 8.75;
 	public static double TARGET_HEIGHT_IN = 1.8;
-	public static double CAMERA_PITCH_DEG = 45.0;
+	public static double CAMERA_PITCH_DEG = 20.0;
 	public static int PIPELINE_INDEX = 1;
 	public static boolean AUTO_INTAKE = false;
 
 	// Obstacle Avoidance Configuration
 	public static boolean AVOID_OBSTACLES = true;
-	public static double AVOID_SAFETY_MARGIN = 10.0;
-	public static double AVOID_GAIN = 0.6;
+	public static double AVOID_SAFETY_MARGIN = 4.0;
+	public static double AVOID_GAIN = 0.9;
 
 	/**
 	 * Represents a rectangular obstacle on the field centered at (x, y).
@@ -96,7 +96,16 @@ public class PollenChaseTest extends PurpleOpMode
 		}
 	}
 
-	public final List<Obstacle> obstacles = new ArrayList<>();
+	public static List<Obstacle> obstacles = new ArrayList<>(List.of(
+			// Barriers
+			new Obstacle(46.5, 72, 10, 45),
+			new Obstacle(109, 71.5, 80, 142),
+
+			// Flowers
+			new Obstacle(2, 49, 10, 10),
+			new Obstacle(48.5, 142, 10, 10)
+
+    ));
 
 	private Controls driver1;
 	private Controls driver2;
@@ -126,7 +135,7 @@ public class PollenChaseTest extends PurpleOpMode
 	private final TelemetryManager panelsTelemetry = PanelsTelemetry.INSTANCE.getTelemetry();
 
 	private static final Style robotStyle = new Style("", "#3F51B5", 2.0);
-	private static final Style obstacleStyle = new Style("", "#FF5722", 2.0);
+	private static final Style obstacleStyle = new Style("", "#FF5722", 1.0);
 	private static final double ROBOT_RADIUS = 9.0;
 
 	private double lastSeenTime = -10.0;
@@ -163,9 +172,6 @@ public class PollenChaseTest extends PurpleOpMode
 
 		LimeUtil.start(hardwareMap, 100);
 		LimeUtil.setPipeline(PIPELINE_INDEX);
-
-		// Add default field obstacles (X, Y, width, height in inches)
-		obstacles.add(new Obstacle(47, 70.5, 15, 36.5));
 
 		DebugUtil.setTelemetry(telemetry);
 	}
