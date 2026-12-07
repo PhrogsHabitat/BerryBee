@@ -37,7 +37,8 @@ public class {{CLASS_NAME}} extends PurpleOpMode
     public boolean shouldFlick = false;
     public boolean shouldSuck = false;
 
-    private final Pose startPose = new Pose({{START_X}}, {{START_Y}}, Math.toRadians(270));
+    // Every pose declared by the Pedro export is emitted below, including start.
+{{POSE_FIELDS}}
     private PurplePathing pathManager;
 
 {{PATH_DECLARATIONS}}
@@ -46,29 +47,25 @@ public class {{CLASS_NAME}} extends PurpleOpMode
     public void create()
     {
         follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
-        follower.setPose(startPose);
+        follower.setPose({{START_POSE}});
 
         PurpleMemory.initialize(hardwareMap, follower);
-
         pathManager = new PurplePathing(follower);
 
         explosher = new Explosher(hardwareMap);
         vaccum = new Vaccum(hardwareMap);
-
         explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
         explosher.setGateState(Explosher.BLOCKER, Explosher.GateState.PASS);
 
         flickTimer = new ElapsedTime();
         flickTimer.startTime();
-
         saveTimer.reset();
 
 {{PATH_BUILDERS}}
 
         PurpleChain chain = new PurpleChain({{PATH_ARGUMENTS}})
                 .onComplete(() -> DebugUtil.logAdd("Chain fully finished"));
-
-        pathManager.startChain(chain, true, () -> savePose());
+        pathManager.startChain(chain, true, this::savePose);
 
         DebugUtil.setTelemetry(telemetry);
     }
@@ -79,7 +76,6 @@ public class {{CLASS_NAME}} extends PurpleOpMode
         pathManager.update();
         explosher.update();
         vaccum.update();
-
         updateExplosher();
         updateFingers();
         updateVaccum();
@@ -96,14 +92,7 @@ public class {{CLASS_NAME}} extends PurpleOpMode
 
     public void updateExplosher()
     {
-        if (shouldExplode)
-        {
-            exploToggle(true);
-        }
-        else
-        {
-            exploToggle(false);
-        }
+        exploToggle(shouldExplode);
     }
 
     public void updateFingers()
@@ -139,10 +128,9 @@ public class {{CLASS_NAME}} extends PurpleOpMode
 
     public void exploToggle(boolean on)
     {
-        int motor1 = on ? 2900 : 0;
-        int motor2 = on ? 2900 : 0;
-        explosher.setRPM(1, motor1);
-        explosher.setRPM(2, motor2);
+        int rpm = on ? 2900 : 0;
+        explosher.setRPM(1, rpm);
+        explosher.setRPM(2, rpm);
     }
 
     private void suckToggle(boolean suck)
