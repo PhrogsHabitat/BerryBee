@@ -1,0 +1,167 @@
+package org.firstinspires.ftc.teamcode.Purple.Auto;
+
+import static com.pedropathing.api.Paths.line;
+import static com.pedropathing.api.Paths.path;
+
+import com.pedropathing.api.Paths;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
+import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
+import org.firstinspires.ftc.teamcode.Purple.Components.Vaccum.Vaccum;
+import org.firstinspires.ftc.teamcode.Purple.Memory.PurpleMemory;
+import org.firstinspires.ftc.teamcode.Purple.Pathing.PurpleChain;
+import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePath;
+import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePathing;
+import org.firstinspires.ftc.teamcode.Purple.Utils.DebugUtil;
+
+import java.util.HashMap;
+import java.util.Map;
+
+@Autonomous(name = "{{CLASS_NAME}}", group = "Purple")
+public class {{CLASS_NAME}} extends PurpleOpMode
+{
+    private Follower follower;
+
+    public Explosher explosher;
+    public Vaccum vaccum;
+    public ElapsedTime flickTimer;
+
+    private final ElapsedTime saveTimer = new ElapsedTime();
+    private static final long SAVE_INTERVAL_MS = 1000;
+
+    public boolean shouldExplode = false;
+    public boolean shouldFlick = false;
+    public boolean shouldSuck = false;
+
+    private final Pose startPose = new Pose({{START_X}}, {{START_Y}}, Math.toRadians(270));
+    private PurplePathing pathManager;
+
+    // Path fields are generated here. Add other autonomous-specific fields below.
+n{{PATH_DECLARATIONS}}
+
+    @Override
+    public void create()
+    {
+        follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
+        follower.setPose(startPose);
+        PurpleMemory.initialize(hardwareMap, follower);
+        pathManager = new PurplePathing(follower);
+
+        explosher = new Explosher(hardwareMap);
+        vaccum = new Vaccum(hardwareMap);
+        explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
+        explosher.setGateState(Explosher.BLOCKER, Explosher.GateState.PASS);
+
+        flickTimer = new ElapsedTime();
+        flickTimer.startTime();
+        saveTimer.reset();
+
+        // Generated PurplePath geometry. Callback methods are intentionally empty.
+{{PATH_BUILDERS}}
+        PurpleChain chain = new PurpleChain({{PATH_ARGUMENTS}});
+        pathManager.startChain(chain, true, this::savePose);
+
+        DebugUtil.setTelemetry(telemetry);
+    }
+
+    @Override
+    public void update()
+    {
+        pathManager.update();
+        explosher.update();
+        vaccum.update();
+        updateExplosher();
+        updateFingers();
+        updateVaccum();
+
+        if (saveTimer.milliseconds() > SAVE_INTERVAL_MS)
+        {
+            savePose();
+            saveTimer.reset();
+        }
+
+        DebugUtil.logAdd("Current Path: " + pathManager.curPath());
+        DebugUtil.update();
+    }
+
+    public void updateExplosher()
+    {
+        exploToggle(shouldExplode);
+    }
+
+    public void updateFingers()
+    {
+        if (shouldFlick)
+        {
+            gateToggle(Explosher.FLICKER, false);
+            if (flickTimer.milliseconds() > 1000)
+            {
+                gateToggle(Explosher.FLICKER, true);
+                flickTimer.reset();
+                flickTimer.startTime();
+            }
+            gateToggle(Explosher.BLOCKER, false);
+        }
+        else
+        {
+            gateToggle(Explosher.FLICKER, true);
+            gateToggle(Explosher.BLOCKER, true);
+        }
+    }
+
+    public void updateVaccum()
+    {
+        suckToggle(shouldSuck);
+    }
+
+    public void gateToggle(int gate, boolean open)
+    {
+        Explosher.GateState state = open ? Explosher.GateState.PASS : Explosher.GateState.STOP;
+        explosher.setGateState(gate, state);
+    }
+
+    public void exploToggle(boolean on)
+    {
+        int rpm = on ? 2900 : 0;
+        explosher.setRPM(1, rpm);
+        explosher.setRPM(2, rpm);
+    }
+
+    private void suckToggle(boolean suck)
+    {
+        vaccum.setPower(suck ? 1.0 : 0.0);
+    }
+
+    private void savePose()
+    {
+        if (follower == null || PurpleMemory.Instance == null
+                || PurpleMemory.Instance.persist() == null)
+        {
+            return;
+        }
+
+        Pose finalPose = follower.pose();
+        if (finalPose == null)
+        {
+            return;
+        }
+
+        Map<String, String> values = new HashMap<>();
+        values.put("PrevX", String.valueOf(finalPose.x()));
+        values.put("PrevY", String.valueOf(finalPose.y()));
+        values.put("PrevHeading", String.valueOf(Math.toDegrees(finalPose.heading())));
+        PurpleMemory.Instance.persist().setAll(values);
+    }
+
+    @Override
+    public void destroy()
+    {
+        savePose();
+    }
+
+{{CALLBACK_METHODS}}
+}
