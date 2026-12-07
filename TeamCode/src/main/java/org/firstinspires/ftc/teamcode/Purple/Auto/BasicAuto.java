@@ -3,28 +3,35 @@ package org.firstinspires.ftc.teamcode.Purple.Auto;
 import static com.pedropathing.api.Paths.line;
 import static com.pedropathing.api.Paths.path;
 
+import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.api.Paths;
-import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.Purple.Components.Drive.PurpleDrive;
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
 import org.firstinspires.ftc.teamcode.Purple.Components.Vaccum.Vaccum;
-import org.firstinspires.ftc.teamcode.Purple.Memory.PurpleMemory;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurpleChain;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePath;
-import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePathing;
 import org.firstinspires.ftc.teamcode.Purple.Utils.DebugUtil;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Locale;
 
 @Autonomous(name = "BasicAuto", group = "Purple")
+@Configurable
 public class BasicAuto extends PurpleOpMode {
 
-    private Follower follower;
+    public static boolean USE_CHASE = true;
+    public static double CHASE_TIMEOUT_S = 10.0;
+    public static int CHASE_PIPELINE = 1;
+    public static double PRE_CHASE_DELAY_MS = 1200;
+
+    public static double MIN_CHASE_TIME_S = 10;
+    public static int REQUIRED_COMPLETE_FRAMES = 5;
+
+    private PurpleDrive drive;
 
     public Explosher explosher;
     public Vaccum vaccum;
@@ -48,20 +55,26 @@ public class BasicAuto extends PurpleOpMode {
     private final Pose pollenPose = new Pose(10, 10, Math.toRadians(270));
     private final Pose homePose = new Pose(14, 90, Math.toRadians(180));
     private final Pose curvePose = new Pose(30, 105);
-    private PurplePathing pathManager;
+
+    private final ElapsedTime chaseTimer = new ElapsedTime();
+    private final ElapsedTime preChaseTimer = new ElapsedTime();
+    private boolean pendingChase = false;
+    private boolean chaseStarted = false;
+    private boolean chaseComplete = false;
+    private int consecutiveCompleteFrames = 0;
 
     @Override
     public void create() {
 
-        follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
-        follower.setPose(new Pose(56, 10, Math.toRadians(270)));
+        vaccum = new Vaccum(hardwareMap);
 
-        PurpleMemory.initialize(hardwareMap, follower);
+        drive = new PurpleDrive(hardwareMap, vaccum);
+        drive.setPose(startPose);
 
-        pathManager = new PurplePathing(follower);
+        if (USE_CHASE)
+            PurpleDrive.startLime(hardwareMap, CHASE_PIPELINE);
 
         explosher = new Explosher(hardwareMap);
-        vaccum = new Vaccum(hardwareMap);
 
         explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
         explosher.setGateState(Explosher.BLOCKER, Explosher.GateState.PASS);
@@ -71,7 +84,57 @@ public class BasicAuto extends PurpleOpMode {
 
         saveTimer.reset();
 
-        // Note: durationSec removed; only waitTimeSec remains.
+        drive.startPath(buildPreChain(), true, this::onPreChainComplete);
+
+        DebugUtil.setTelemetry(telemetry);
+    }
+
+    @Override
+    public void update() {
+
+        drive.update();
+        explosher.update();
+
+        updateExplosher();
+        updateFingers();
+        updateVaccum();
+
+        chaseHandOff();
+
+        // Periodic save so a force-stop mid-auto still leaves a usable pose.
+        if (saveTimer.milliseconds() > SAVE_INTERVAL_MS)
+        {
+            drive.savePose();
+            saveTimer.reset();
+        }
+
+        // logging
+        DebugUtil.logAdd("Drive Mode: " + drive.mode());
+        if (drive.mode() == PurpleDrive.Mode.PATH && drive.pathManager() != null)
+            DebugUtil.logAdd("Current Path: " + drive.pathManager().curPath());
+
+        if (pendingChase)
+            DebugUtil.logAdd(String.format(Locale.US,
+                    "[PRE-CHASE] %.0f / %.0f ms",
+                    preChaseTimer.milliseconds(), PRE_CHASE_DELAY_MS));
+
+        if (chaseStarted && !chaseComplete)
+        {
+            boolean minTimeMet = chaseTimer.seconds() >= MIN_CHASE_TIME_S;
+            DebugUtil.logAdd(String.format(Locale.US,
+                    "[CHASE] t=%.2fs / %.2fs  TX=%.1f  dist=%.1f  complete=%s  streak=%d/%d  minTime=%s",
+                    chaseTimer.seconds(), CHASE_TIMEOUT_S,
+                    drive.lastTx(), drive.lastDist(),
+                    drive.isChaseComplete(),
+                    consecutiveCompleteFrames, REQUIRED_COMPLETE_FRAMES,
+                    minTimeMet));
+        }
+
+        DebugUtil.update();
+    }
+
+    private PurpleChain buildPreChain()
+    {
         PurplePath path1 = new PurplePath("stay still and shoot",
                 Paths.line(startPose, startPose2).linear(startPose, startPose2), 4)
                 .onStart(() -> path1OnStart())
@@ -102,19 +165,84 @@ public class BasicAuto extends PurpleOpMode {
                 .onStart(() -> path6OnStart())
                 .onComplete(() -> path6Oncomplete());
 
+        return new PurpleChain(path1, path2, path3, path4, path5, path6);
+    }
+
+    private PurpleChain buildPostChain()
+    {
+        Pose entry = drive.pose();
+        if (entry == null) entry = shootPose2;
+
         PurplePath path7 = new PurplePath("go home",
-                Paths.line(shootPose, homePose).linear(shootPose, homePose), 1)
+                Paths.line(entry, homePose).linear(entry, homePose), 1)
                 .onStart(() -> path7OnStart())
                 .onComplete(() -> path7Oncomplete());
 
-        PurpleChain chain = new PurpleChain(path1, path2, path3, path4, path5, path6, path7)
+        return new PurpleChain(path7)
                 .onComplete(() -> DebugUtil.logAdd("Chain fully finished"));
-
-        pathManager.startChain(chain, true, () -> savePose());
-
-        DebugUtil.setTelemetry(telemetry);
     }
 
+    private void onPreChainComplete()
+    {
+        if (!USE_CHASE)
+        {
+            drive.startPath(buildPostChain(), true, () -> drive.savePose());
+            return;
+        }
+
+        // Let path6's flicker at shootPose2 finish before we start chasing.
+        pendingChase = true;
+        preChaseTimer.reset();
+    }
+
+    private void chaseHandOff()
+    {
+        // Pending: waiting for path6 flicker to finish
+        if (pendingChase)
+        {
+            if (preChaseTimer.milliseconds() < PRE_CHASE_DELAY_MS) return;
+
+            pendingChase = false;
+
+            // Turn the Vaccum on before we start chasing
+            shouldSuck = true;
+            shouldExplode = false;
+            shouldFlick = false;
+
+            // Start the chase
+            chaseStarted = true;
+            chaseComplete = false;
+            consecutiveCompleteFrames = 0;
+            chaseTimer.reset();
+            drive.chasePollen();
+            return;
+        }
+
+        // Active chase: wait for debounced completion or timeout
+        if (!chaseStarted || chaseComplete) return;
+        if (drive.mode() != PurpleDrive.Mode.CHASE) return;
+
+        // Debounce: require N consecutive frames of isChaseComplete() == true
+        if (drive.isChaseComplete())
+            consecutiveCompleteFrames++;
+        else
+            consecutiveCompleteFrames = 0;
+
+        boolean minTimeMet = chaseTimer.seconds() >= MIN_CHASE_TIME_S;
+        boolean reached = minTimeMet && consecutiveCompleteFrames >= REQUIRED_COMPLETE_FRAMES;
+        boolean timeout = chaseTimer.seconds() > CHASE_TIMEOUT_S;
+
+        if (!reached && !timeout) return;
+
+        chaseComplete = true;
+        shouldSuck = false;
+
+        DebugUtil.logAdd("Chase done (" + (reached ? "target" : "timeout")
+                + ", streak=" + consecutiveCompleteFrames
+                + "). Resuming path.");
+
+        drive.startPath(buildPostChain(), true, () -> drive.savePose());
+    }
 
     public void path1OnStart()
     {
@@ -193,30 +321,7 @@ public class BasicAuto extends PurpleOpMode {
     }
     public void path7Oncomplete()
     {
-        savePose();
-    }
-
-    @Override
-    public void update() {
-
-        pathManager.update();
-        explosher.update();
-        vaccum.update();
-
-        updateExplosher();
-        updateFingers();
-        updateVaccum();
-
-        // Periodic save so a force-stop mid-auto still leaves a usable pose.
-        if (saveTimer.milliseconds() > SAVE_INTERVAL_MS)
-        {
-            savePose();
-            saveTimer.reset();
-        }
-
-        // logging
-        DebugUtil.logAdd("Current Path: " + pathManager.curPath());
-        DebugUtil.update();
+        drive.savePose();
     }
 
     public void updateExplosher()
@@ -288,32 +393,11 @@ public class BasicAuto extends PurpleOpMode {
         }
     }
 
-    private void savePose()
-    {
-        if (follower == null || PurpleMemory.Instance == null
-                || PurpleMemory.Instance.persist() == null)
-        {
-            return;
-        }
-
-        Pose finalPose = follower.pose();
-        if (finalPose == null)
-        {
-            return;
-        }
-
-        // Batched so X/Y/Heading are written in a single atomic transaction.
-        Map<String, String> values = new HashMap<>();
-        values.put("PrevX", String.valueOf(finalPose.x()));
-        values.put("PrevY", String.valueOf(finalPose.y()));
-        values.put("PrevHeading", String.valueOf(Math.toDegrees(finalPose.heading())));
-        PurpleMemory.Instance.persist().setAll(values);
-    }
-
     @Override
     public void destroy()
     {
-        savePose();
+        drive.savePose();
+        drive.destroy();
+        if (explosher != null) explosher.stop();
     }
-
 }

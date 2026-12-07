@@ -16,7 +16,6 @@ public final class Constants
 	public static final double BLOCK_POSITION = 1.0;
 	public static final double PASS_POSITION = 0.65;
 
-
 	// Drive settings
 	public static final double DRIVE_POWER_SCALE = 1.0;
 	public static final double JOYSTICK_DEADZONE = 0.1;
