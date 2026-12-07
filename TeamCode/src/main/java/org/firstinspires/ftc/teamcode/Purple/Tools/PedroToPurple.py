@@ -27,7 +27,6 @@ class Segment:
 
 
 def clean_number(value: str) -> str:
-    """Return a Java numeric literal, dropping visualizer Point type arguments."""
     value = value.strip()
     value = re.sub(r"[fFdD]$", "", value)
     try:
@@ -48,8 +47,6 @@ def point_arguments(text: str) -> list[tuple[str, str]]:
 def extract_segments(source: str) -> list[Segment]:
     segments: list[Segment] = []
 
-    # Standard visualizer exports build Path/PathChain values through
-    # follower.pathBuilder().addPath(new BezierLine/BezierCurve(...)).build().
     builder = re.compile(
         r"(?P<name>[A-Za-z_$][\w$]*)\s*=\s*follower\.pathBuilder\(\)(?P<body>.*?);",
         re.DOTALL,
@@ -79,7 +76,6 @@ def extract_segments(source: str) -> list[Segment]:
                     source_name=assignment.group("name"),
                 ))
 
-    # Also accept projects already using the newer Paths.line/curve helper API.
     if not segments:
         direct = re.compile(r"Paths\.(line|curve)\s*\(", re.DOTALL)
         for geometry in direct.finditer(source):
@@ -111,7 +107,7 @@ def java_pose(point: tuple[str, str], heading: str | None = None) -> str:
     return f"new Pose({x}, {y}, {heading})"
 
 
-def make_path_code(segments: list[Segment]) -> tuple[str, str, str]:
+def make_path_code(segments: list[Segment]) -> tuple[str, str, str, str]:
     declarations = []
     builders = []
     callbacks = []
@@ -120,9 +116,13 @@ def make_path_code(segments: list[Segment]) -> tuple[str, str, str]:
         variable = f"path{index}"
         start, end = segment.points[0], segment.points[-1]
         start_pose, end_pose = java_pose(start), java_pose(end)
-        if segment.is_curve and len(segment.points) > 2:
-            geometry_points = ", ".join(java_pose(point) for point in segment.points)
-            path_expression = f"Paths.curve({geometry_points}).linear({start_pose}, {end_pose})"
+
+        if segment.is_curve and len(segment.points) == 3:
+            control = java_pose(segment.points[1])
+            path_expression = f"Paths.curve({start_pose}, {control}, {end_pose}).linear({start_pose}, {end_pose})"
+        elif segment.is_curve:
+            control_points = ", ".join(java_pose(point) for point in segment.points)
+            path_expression = f"Paths.curve({control_points}).linear({start_pose}, {end_pose})"
         else:
             path_expression = f"Paths.line({start_pose}, {end_pose}).linear({start_pose}, {end_pose})"
 
@@ -130,16 +130,22 @@ def make_path_code(segments: list[Segment]) -> tuple[str, str, str]:
         declarations.append(f"    private PurplePath {variable};")
         builders.append(
             f'        {variable} = new PurplePath("{name}", {path_expression}, 0.0)\n'
+            f"                .onStart(() -> {variable}OnStart())\n"
             f"                .onComplete(() -> {variable}OnComplete());"
         )
         callbacks.append(
-            f"    private void {variable}OnComplete()\n"
+            f"    public void {variable}OnStart()\n"
+            "    {\n"
+            "        // TODO: Add actions to run when this path starts.\n"
+            "    }\n\n"
+            f"    public void {variable}OnComplete()\n"
             "    {\n"
             "        // TODO: Add actions to run when this path completes.\n"
             "    }"
         )
 
-    return "\n".join(declarations), "\n\n".join(builders), "\n\n".join(callbacks)
+    arguments = ", ".join(f"{seg_variable}" for seg_variable in [f"path{i}" for i in range(1, len(segments) + 1)])
+    return "\n".join(declarations), "\n\n".join(builders), "\n\n".join(callbacks), arguments
 
 
 def java_class_name(source: str) -> str:
@@ -157,7 +163,7 @@ def render(source: str, class_name: str, template_path: Path) -> str:
             "segments with new Point(x, y) values, or Paths.line/curve calls."
         )
 
-    declarations, builders, callbacks = make_path_code(segments)
+    declarations, builders, callbacks, path_arguments = make_path_code(segments)
     first_point = segments[0].points[0]
     template = template_path.read_text(encoding="utf-8")
     replacements = {
@@ -166,6 +172,7 @@ def render(source: str, class_name: str, template_path: Path) -> str:
         "{{START_Y}}": first_point[1],
         "{{PATH_DECLARATIONS}}": declarations,
         "{{PATH_BUILDERS}}": builders,
+        "{{PATH_ARGUMENTS}}": path_arguments,
         "{{CALLBACK_METHODS}}": callbacks,
     }
     for token, value in replacements.items():
@@ -185,7 +192,7 @@ def read_pasted_class() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", nargs="?", help="Java export file; omit to paste it interactively")
-    parser.add_argument("-o", "--output", help="output Java file (default: <ClassName>PurpleAuto.java)")
+    parser.add_argument("-o", "--output", help="output Java file (default: <ClassName>.java)")
     parser.add_argument("--class-name", help="name for the generated Java class")
     args = parser.parse_args()
 

@@ -40,30 +40,35 @@ public class {{CLASS_NAME}} extends PurpleOpMode
     private final Pose startPose = new Pose({{START_X}}, {{START_Y}}, Math.toRadians(270));
     private PurplePathing pathManager;
 
-    // Path fields are generated here. Add other autonomous-specific fields below.
-n{{PATH_DECLARATIONS}}
+{{PATH_DECLARATIONS}}
 
     @Override
     public void create()
     {
         follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
         follower.setPose(startPose);
+
         PurpleMemory.initialize(hardwareMap, follower);
+
         pathManager = new PurplePathing(follower);
 
         explosher = new Explosher(hardwareMap);
         vaccum = new Vaccum(hardwareMap);
+
         explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
         explosher.setGateState(Explosher.BLOCKER, Explosher.GateState.PASS);
 
         flickTimer = new ElapsedTime();
         flickTimer.startTime();
+
         saveTimer.reset();
 
-        // Generated PurplePath geometry. Callback methods are intentionally empty.
 {{PATH_BUILDERS}}
-        PurpleChain chain = new PurpleChain({{PATH_ARGUMENTS}});
-        pathManager.startChain(chain, true, this::savePose);
+
+        PurpleChain chain = new PurpleChain({{PATH_ARGUMENTS}})
+                .onComplete(() -> DebugUtil.logAdd("Chain fully finished"));
+
+        pathManager.startChain(chain, true, () -> savePose());
 
         DebugUtil.setTelemetry(telemetry);
     }
@@ -74,6 +79,7 @@ n{{PATH_DECLARATIONS}}
         pathManager.update();
         explosher.update();
         vaccum.update();
+
         updateExplosher();
         updateFingers();
         updateVaccum();
@@ -90,7 +96,14 @@ n{{PATH_DECLARATIONS}}
 
     public void updateExplosher()
     {
-        exploToggle(shouldExplode);
+        if (shouldExplode)
+        {
+            exploToggle(true);
+        }
+        else
+        {
+            exploToggle(false);
+        }
     }
 
     public void updateFingers()
@@ -126,9 +139,10 @@ n{{PATH_DECLARATIONS}}
 
     public void exploToggle(boolean on)
     {
-        int rpm = on ? 2900 : 0;
-        explosher.setRPM(1, rpm);
-        explosher.setRPM(2, rpm);
+        int motor1 = on ? 2900 : 0;
+        int motor2 = on ? 2900 : 0;
+        explosher.setRPM(1, motor1);
+        explosher.setRPM(2, motor2);
     }
 
     private void suckToggle(boolean suck)
