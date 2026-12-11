@@ -2,6 +2,8 @@
 package org.firstinspires.ftc.teamcode.Purple.Pathing;
 
 import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 public class PurplePathing
@@ -29,11 +31,6 @@ public class PurplePathing
 		this.waitTimer.reset();
 	}
 
-	/**
-	 * Start following a single PurplePath.
-	 * onComplete fires as soon as the follower actually finishes the path.
-	 * After that, we wait waitTimeSec before considering the path "over".
-	 */
 	public void followPath (PurplePath path, boolean holdEnd)
 	{
 		// cancel any running chain
@@ -67,9 +64,7 @@ public class PurplePathing
 
 		if (pathActive)
 		{
-			// Ask Pedro whether the path is done.
-			//  - !isBusy():        path finished without holdEnd
-			//  - atParametricEnd(): path hit its endpoint (works with holdEnd=true)
+			// path finished without holdEnd, or hit its endpoint with holdEnd=true
 			if (!follower.isBusy() || follower.atParametricEnd())
 			{
 				pathActive = false;
@@ -130,8 +125,11 @@ public class PurplePathing
 		// onStart fires right when we hand the path to Pedro.
 		path.runOnStart();
 
-		follower.holdEnd.set(true);
-		follower.follow(path.getPath());
+		Pose startPose = follower.pose();
+		Path builtPath = path.buildPath(startPose);
+
+		follower.holdEnd.set(holdEnd);
+		follower.follow(builtPath);
 	}
 
 	public String curPath ()
