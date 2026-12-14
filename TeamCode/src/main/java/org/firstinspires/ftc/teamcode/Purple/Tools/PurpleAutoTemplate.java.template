@@ -1,37 +1,32 @@
 package org.firstinspires.ftc.teamcode.Purple.Auto;
 
-import static com.pedropathing.api.Paths.line;
-import static com.pedropathing.api.Paths.path;
-
-import com.pedropathing.api.Paths;
-import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.Purple.Components.Drive.PurpleDrive;
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
 import org.firstinspires.ftc.teamcode.Purple.Components.Vaccum.Vaccum;
-import org.firstinspires.ftc.teamcode.Purple.Memory.PurpleMemory;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurpleChain;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePath;
-import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePathing;
 import org.firstinspires.ftc.teamcode.Purple.Utils.DebugUtil;
 
-import java.util.HashMap;
-import java.util.Map;
-
 @Autonomous(name = "{{CLASS_NAME}}", group = "Purple")
-public class {{CLASS_NAME}} extends PurpleOpMode
-{
-    private Follower follower;
+public class {{CLASS_NAME}} extends PurpleOpMode {
+
+    private PurpleDrive drive;
 
     public Explosher explosher;
     public Vaccum vaccum;
+
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
     private static final long SAVE_INTERVAL_MS = 1000;
+
+    private final ElapsedTime chaseTimer = new ElapsedTime();
+    private static final double CHASE_MAX_SEC = 15.0;
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
@@ -39,21 +34,15 @@ public class {{CLASS_NAME}} extends PurpleOpMode
 
     // Every pose declared by the Pedro export is emitted below, including start.
 {{POSE_FIELDS}}
-    private PurplePathing pathManager;
-
-{{PATH_DECLARATIONS}}
 
     @Override
-    public void create()
-    {
-        follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
-        follower.setPose({{START_POSE}});
-
-        PurpleMemory.initialize(hardwareMap, follower);
-        pathManager = new PurplePathing(follower);
+    public void create() {
+        vaccum = new Vaccum(hardwareMap);
+        drive = new PurpleDrive(hardwareMap, vaccum);
+        drive.setPose({{START_POSE}});
+        PurpleDrive.startLime(hardwareMap, 2);
 
         explosher = new Explosher(hardwareMap);
-        vaccum = new Vaccum(hardwareMap);
         explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
         explosher.setGateState(Explosher.BLOCKER, Explosher.GateState.PASS);
 
@@ -65,105 +54,98 @@ public class {{CLASS_NAME}} extends PurpleOpMode
 
         PurpleChain chain = new PurpleChain({{PATH_ARGUMENTS}})
                 .onComplete(() -> DebugUtil.logAdd("Chain fully finished"));
-        pathManager.startChain(chain, true, this::savePose);
 
+        drive.startPath(chain, true, () -> drive.savePose());
         DebugUtil.setTelemetry(telemetry);
     }
 
+{{CALLBACK_METHODS}}
+
     @Override
-    public void update()
-    {
-        pathManager.update();
+    public void update() {
+        drive.update();
         explosher.update();
-        vaccum.update();
+
         updateExplosher();
         updateFingers();
         updateVaccum();
 
-        if (saveTimer.milliseconds() > SAVE_INTERVAL_MS)
-        {
-            savePose();
+        if (drive.isChasing() && chaseTimer.seconds() > CHASE_MAX_SEC) {
+            setChaseMode(false);
+        }
+
+        if (saveTimer.milliseconds() > SAVE_INTERVAL_MS) {
+            drive.savePose();
             saveTimer.reset();
         }
 
-        DebugUtil.logAdd("Current Path: " + pathManager.curPath());
+        String currentPath = (drive.pathManager() != null)
+                ? drive.pathManager().curPath()
+                : "NONE";
+        DebugUtil.logAdd("Current Path: " + currentPath);
+        DebugUtil.logAdd("Drive Mode: " + drive.mode());
         DebugUtil.update();
     }
 
-    public void updateExplosher()
-    {
+    /**
+     * Enables or disables the drive's chase behavior.
+     * Call setChaseMode(true) from a path callback to begin chasing.
+     */
+    public void setChaseMode(boolean enabled) {
+        if (enabled) {
+            chaseTimer.reset();
+        }
+        drive.setChase(enabled);
+    }
+
+    public void updateExplosher() {
         exploToggle(shouldExplode);
     }
 
-    public void updateFingers()
-    {
-        if (shouldFlick)
-        {
+    public void updateFingers() {
+        if (shouldFlick) {
             gateToggle(Explosher.FLICKER, false);
-            if (flickTimer.milliseconds() > 1000)
-            {
+            if (flickTimer.milliseconds() > 1000) {
                 gateToggle(Explosher.FLICKER, true);
                 flickTimer.reset();
                 flickTimer.startTime();
             }
             gateToggle(Explosher.BLOCKER, false);
-        }
-        else
-        {
+        } else {
             gateToggle(Explosher.FLICKER, true);
             gateToggle(Explosher.BLOCKER, true);
         }
     }
 
-    public void updateVaccum()
-    {
+    public void updateVaccum() {
+        // PurpleDrive owns vacuum control during CHASE (AUTO_INTAKE).
+        if (drive.isChasing()) return;
         suckToggle(shouldSuck);
     }
 
-    public void gateToggle(int gate, boolean open)
-    {
-        Explosher.GateState state = open ? Explosher.GateState.PASS : Explosher.GateState.STOP;
+    public void gateToggle(int gate, boolean open) {
+        Explosher.GateState state = open
+                ? Explosher.GateState.PASS
+                : Explosher.GateState.STOP;
         explosher.setGateState(gate, state);
     }
 
-    public void exploToggle(boolean on)
-    {
-        int rpm = on ? 2900 : 0;
-        explosher.setRPM(1, rpm);
-        explosher.setRPM(2, rpm);
+    public void exploToggle(boolean on) {
+        int motor1 = on ? 2900 : 0;
+        int motor2 = on ? 2900 : 0;
+        explosher.setRPM(1, motor1);
+        explosher.setRPM(2, motor2);
     }
 
-    private void suckToggle(boolean suck)
-    {
+    private void suckToggle(boolean suck) {
         vaccum.setPower(suck ? 1.0 : 0.0);
     }
 
-    private void savePose()
-    {
-        if (follower == null || PurpleMemory.Instance == null
-                || PurpleMemory.Instance.persist() == null)
-        {
-            return;
-        }
-
-        Pose finalPose = follower.pose();
-        if (finalPose == null)
-        {
-            return;
-        }
-
-        Map<String, String> values = new HashMap<>();
-        values.put("PrevX", String.valueOf(finalPose.x()));
-        values.put("PrevY", String.valueOf(finalPose.y()));
-        values.put("PrevHeading", String.valueOf(Math.toDegrees(finalPose.heading())));
-        PurpleMemory.Instance.persist().setAll(values);
-    }
-
     @Override
-    public void destroy()
-    {
-        savePose();
+    public void destroy() {
+        if (drive != null) {
+            drive.savePose();
+            drive.destroy();
+        }
     }
-
-{{CALLBACK_METHODS}}
 }
