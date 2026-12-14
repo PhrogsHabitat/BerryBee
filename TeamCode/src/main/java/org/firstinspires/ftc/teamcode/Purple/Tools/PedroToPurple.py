@@ -224,59 +224,75 @@ def extract_legacy_paths(source: str) -> list[Segment]:
                 continue
             points = point_arguments(body[open_paren + 1:close_paren])
             if len(points) >= 2:
-                segments.append(Segment(assignment.group("name"),
+                segments.append(Segment(
+                    assignment.group("name"),
                     [f"new Pose({x}, {y})" for x, y in points],
-                    geometry.group(1) == "Curve", assignment.start() + geometry.start()))
+                    geometry.group(1) == "Curve",
+                    assignment.start() + geometry.start()
+                ))
     return sorted(segments, key=lambda segment: segment.source_order)
 
 
-def make_path_code(segments: list[Segment], poses: dict[str, str], start_name: str | None,
-                   coords: dict[str, tuple[str, str, str | None]]) -> dict[str, str]:
-    pose_fields = []
-    mapped = {}
+def make_path_code(
+    segments: list[Segment],
+    poses: dict[str, str],
+    start_name: str | None,
+    coords: dict[str, tuple[str, str, str | None]],
+) -> dict[str, str]:
+    pose_fields: list[str] = []
+    mapped: dict[str, str] = {}
+
     for name, expression in poses.items():
         generated_name = "startPose" if name == start_name else "pose" + name[0].upper() + name[1:]
         mapped[name] = generated_name
         pose_fields.append(f"    private final Pose {generated_name} = {expression};")
 
-    # Legacy exports don't declare pose fields; emit concrete Pose fields for every point.
+    # Legacy exports contain inline coordinates rather than named Pose fields.
     for segment in segments:
         for point in segment.points:
             if point not in mapped and point.startswith("new Pose("):
-                args = split_args(point[len("new Pose("):-1])
-                if len(args) >= 2:
-                    key = f"legacyPose{len(mapped) + 1}"
-                    mapped[point] = key
-                    pose_fields.append(f"    private final Pose {key} = {point};")
+                key = f"legacyPose{len(mapped) + 1}"
+                mapped[point] = key
+                pose_fields.append(f"    private final Pose {key} = {point};")
 
-    declarations = []
-    builders = []
-    callbacks = []
-    path_names = []
+    builders: list[str] = []
+    callbacks: list[str] = []
+    path_names: list[str] = []
+
     for index, segment in enumerate(segments, start=1):
         variable = f"path{index}"
         path_names.append(variable)
-        declarations.append(f"    private PurplePath {variable};")
-        if segment.start_pose and segment.end_pose:
-            start = mapped.get(segment.start_pose, segment.start_pose)
-            end = mapped.get(segment.end_pose, segment.end_pose)
-            args = [mapped.get(point, point) for point in segment.points]
-            geometry = f"Paths.{'curve' if segment.is_curve else 'line'}({', '.join(args)})"
-            expression = f"{geometry}.linear({start}, {end})"
+
+        mapped_points = [mapped.get(point, point) for point in segment.points]
+        end_pose = (
+            mapped.get(segment.end_pose, segment.end_pose)
+            if segment.end_pose
+            else mapped_points[-1]
+        )
+
+        if segment.is_curve and len(mapped_points) >= 3:
+            # PurplePath.Curve(name, targetPose, controlPoint(s)..., delay)
+            control_points = ", ".join(mapped_points[1:-1])
+            path_ctor = (
+                f'new PurplePath.Curve("{segment.name}", {end_pose}, '
+                f"{control_points}, 0.0)"
+            )
         else:
-            args = [mapped.get(point, point) for point in segment.points]
-            start, end = args[0], args[-1]
-            expression = f"Paths.{'curve' if segment.is_curve else 'line'}({', '.join(args)}).linear({start}, {end})"
+            # PurplePath.Line(name, targetPose, delay)
+            path_ctor = f'new PurplePath.Line("{segment.name}", {end_pose}, 0.0)'
+
         builders.append(
-            f'        {variable} = new PurplePath("{segment.name}", {expression}, 0.0)\n'
+            f"        PurplePath {variable} = {path_ctor}\n"
             f"                .onStart(() -> {variable}OnStart())\n"
             f"                .onComplete(() -> {variable}OnComplete());"
         )
         callbacks.append(
-            f"    public void {variable}OnStart()\n    {{\n"
-            "        // TODO: Add actions to run when this path starts.\n    }\n\n"
-            f"    public void {variable}OnComplete()\n    {{\n"
-            "        // TODO: Add actions to run when this path completes.\n    }"
+            f"    public void {variable}OnStart() {{\n"
+            "        // TODO: Add actions to run when this path starts.\n"
+            "    }\n\n"
+            f"    public void {variable}OnComplete() {{\n"
+            "        // TODO: Add actions to run when this path completes.\n"
+            "    }"
         )
 
     if start_name and start_name in mapped:
@@ -287,15 +303,17 @@ def make_path_code(segments: list[Segment], poses: dict[str, str], start_name: s
         start_pose_expr = mapped[segments[0].points[0]]
     else:
         start_pose_expr = "new Pose(56, 10, Math.toRadians(270))"
+
+    # Avoid declaring startPose twice when the export already named it "start".
+    if "startPose" not in mapped.values():
         pose_fields.insert(0, f"    private final Pose startPose = {start_pose_expr};")
 
     return {
         "POSE_FIELDS": "\n".join(pose_fields),
-        "PATH_DECLARATIONS": "\n".join(declarations),
         "PATH_BUILDERS": "\n\n".join(builders),
         "PATH_ARGUMENTS": ", ".join(path_names),
         "CALLBACK_METHODS": "\n\n".join(callbacks),
-        "START_POSE": start_pose_expr,
+        "START_POSE": "startPose",
         "START_X": coords.get(start_name, ("56", "10", None))[0] if start_name else "56",
         "START_Y": coords.get(start_name, ("56", "10", None))[1] if start_name else "10",
     }
@@ -315,36 +333,27 @@ def render(source: str, class_name: str, template_path: Path) -> str:
             "No supported path methods found. Expected Paths.line/curve methods "
             "or legacy BezierLine/BezierCurve pathBuilder geometry."
         )
+
     replacements = make_path_code(segments, poses, start_name, coords)
     replacements["CLASS_NAME"] = class_name
     template = template_path.read_text(encoding="utf-8")
+
     for token, value in replacements.items():
         template = template.replace("{{" + token + "}}", value)
 
-    # Compatibility with the initial template, which had only START_X/START_Y.
-    if "{{POSE_FIELDS}}" in template:
-        legacy_fields = replacements["POSE_FIELDS"] or (
-            f'    private final Pose startPose = {replacements["START_POSE"]};'
-        )
-        template = template.replace("{{POSE_FIELDS}}", legacy_fields)
-    if "{{START_POSE}}" in template:
-        template = template.replace("{{START_POSE}}", replacements["START_POSE"])
-    if "{{START_X}}" in template or "{{START_Y}}" in template:
-        template = template.replace("{{START_X}}", replacements["START_X"])
-        template = template.replace("{{START_Y}}", replacements["START_Y"])
-        if replacements["POSE_FIELDS"]:
-            template = re.sub(
-                r"^\s*private final Pose startPose = new Pose\(\{\{START_X\}\}, \{\{START_Y\}\}, Math\.toRadians\(270\)\);\s*$",
-                replacements["POSE_FIELDS"], template, flags=re.MULTILINE,
-            )
-    unresolved = re.findall(r"\{\{[A-Z_]+\}\}", template)
+    unresolved = re.findall(r"{{[A-Z_]+}}", template)
     if unresolved:
-        raise ValueError("Template has unfilled placeholders: " + ", ".join(sorted(set(unresolved))))
+        raise ValueError(
+            "Template has unfilled placeholders: " + ", ".join(sorted(set(unresolved)))
+        )
     return template
 
 
 def read_pasted_class() -> str:
-    print("Paste the complete PedroPathing-generated Java class, then press Ctrl-D (Ctrl-Z then Enter on Windows):")
+    print(
+        "Paste the complete PedroPathing-generated Java class, then press "
+        "Ctrl-D (Ctrl-Z then Enter on Windows):"
+    )
     try:
         return sys.stdin.read()
     except KeyboardInterrupt:
@@ -355,15 +364,29 @@ def read_pasted_class() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", nargs="?", help="Java export file; omit to paste it interactively")
-    parser.add_argument("-o", "--output", help="output Java file (default: <ClassName>.java)")
+    parser.add_argument("-o", "--output", help="output Java file (default: .java)")
     parser.add_argument("--class-name", help="name for the generated Java class")
+    parser.add_argument(
+        "--template",
+        help="path to PurpleAutoTemplate.java.template "
+             "(defaults to the template beside this script)",
+    )
     args = parser.parse_args()
 
-    source = Path(args.input).read_text(encoding="utf-8") if args.input else read_pasted_class()
+    try:
+        source = Path(args.input).read_text(encoding="utf-8") if args.input else read_pasted_class()
+    except OSError as error:
+        print(f"PedroToPurple: {error}", file=sys.stderr)
+        return 2
+
     class_name = args.class_name or java_class_name(source)
     if not re.fullmatch(r"[A-Za-z_$][\w$]*", class_name):
         parser.error("--class-name must be a valid Java class name")
-    template_path = Path(__file__).resolve().parent / "PurpleAutoTemplate.java.template"
+
+    template_path = Path(args.template) if args.template else (
+        Path(__file__).resolve().parent / "PurpleAutoTemplate.java.template"
+    )
+
     try:
         output = render(source, class_name, template_path)
         count = len(extract_current_paths(source)[0]) or len(extract_legacy_paths(source))
@@ -372,9 +395,17 @@ def main() -> int:
         return 2
 
     output_path = Path(args.output) if args.output else Path(f"{class_name}.java")
-    output_path.write_text(output, encoding="utf-8")
-    print(f"Created {output_path} with {count} PurplePath(s); pose coordinates were emitted as Pose fields.")
-    print("Review headings, path geometry, and the generated auto in the FTC project before running it.")
+    try:
+        output_path.write_text(output, encoding="utf-8")
+    except OSError as error:
+        print(f"PedroToPurple: Could not write {output_path}: {error}", file=sys.stderr)
+        return 2
+
+    print(
+        f"Created {output_path} with {count} PurplePath(s); "
+        "pose coordinates were emitted as Pose fields."
+    )
+    print("Review path geometry and mechanism callbacks before running the autonomous.")
     return 0
 
 
