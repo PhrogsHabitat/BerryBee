@@ -6,6 +6,7 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -44,6 +45,15 @@ public class PurpleDrive
 		public double getMaxX() { return x + width / 2.0; }
 		public double getMinY() { return y - height / 2.0; }
 		public double getMaxY() { return y + height / 2.0; }
+
+		public boolean contains(double px, double py) {
+			return contains(px, py, 0.0);
+		}
+
+		public boolean contains(double px, double py, double margin) {
+			return px >= (getMinX() - margin) && px <= (getMaxX() + margin) &&
+			       py >= (getMinY() - margin) && py <= (getMaxY() + margin);
+		}
 	}
 
 	public static double SNAP_RANGE = 20.0;
@@ -72,8 +82,8 @@ public class PurpleDrive
 	public static double INTAKE_DIST = 15.0;
 	public static double INTAKE_POWER = 0.6;
 
-	public static double MAX_POWER = 1.0;
-	public static double SEARCH_SPIN_POWER = 0.35;
+	public static double MAX_POWER = 0.75;
+	public static double SEARCH_SPIN_POWER = 0.45;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double REVERSE_TURN = -1.0;
 
@@ -85,8 +95,10 @@ public class PurpleDrive
 
 	public static boolean AVOID_OBSTACLES = true;
 	public static double AVOID_SAFETY_MARGIN = 4.0;
-	public static double AVOID_GAIN = 0.9;
+	public static double AVOID_GAIN = 2.0;
+	public static double AVOID_TANGENT_GAIN = 1.0;
 	public static double ROBOT_RADIUS = 9.0;
+	public static double POLLEN_OBSTACLE_MARGIN = 0.0;
 
 	public static List<Obstacle> obstacles = new ArrayList<>(List.of(
 			new Obstacle(46.5, 72, 10, 45),
@@ -101,6 +113,33 @@ public class PurpleDrive
 
 	public static void toggleAvoidance() {
 		AVOID_OBSTACLES = !AVOID_OBSTACLES;
+	}
+
+	public static boolean isTargetInObstacle(double px, double py) {
+		return isTargetInObstacle(px, py, POLLEN_OBSTACLE_MARGIN);
+	}
+
+	public static boolean isTargetInObstacle(double px, double py, double margin) {
+		if (!AVOID_OBSTACLES || obstacles == null || obstacles.isEmpty()) {
+			return false;
+		}
+		for (Obstacle obs : obstacles) {
+			if (obs.contains(px, py, margin)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public double[] getTargetFieldPosition(double tx, double ty) {
+		Pose p = follower.pose();
+		if (p == null) return null;
+		double dist = distanceToBall(ty);
+		double heading = p.heading();
+		double targetAngle = heading - Math.toRadians(tx);
+		double targetX = p.x() + dist * Math.cos(targetAngle);
+		double targetY = p.y() + dist * Math.sin(targetAngle);
+		return new double[]{ targetX, targetY };
 	}
 
 	public final Follower follower;
@@ -326,14 +365,53 @@ public class PurpleDrive
 		LLResult result = hasTarget ? LimeUtil.getResult() : null;
 		boolean valid = result != null && result.isValid();
 
+		double selectedTx = 0.0;
+		double selectedTy = 0.0;
+		boolean targetFound = false;
+
 		if (valid) {
+			double primaryTx = result.getTx();
+			double primaryTy = result.getTy();
+			double[] primaryPos = getTargetFieldPosition(primaryTx, primaryTy);
+
+			if (primaryPos != null && !isTargetInObstacle(primaryPos[0], primaryPos[1])) {
+				selectedTx = primaryTx;
+				selectedTy = primaryTy;
+				targetFound = true;
+			} else {
+				// Primary target is inside an obstacle. Check secondary color results if available.
+				List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+				if (colorResults != null) {
+					for (LLResultTypes.ColorResult cr : colorResults) {
+						double cTx = cr.getTargetXDegrees();
+						double cTy = cr.getTargetYDegrees();
+						double[] cPos = getTargetFieldPosition(cTx, cTy);
+						if (cPos != null && !isTargetInObstacle(cPos[0], cPos[1])) {
+							selectedTx = cTx;
+							selectedTy = cTy;
+							targetFound = true;
+							break;
+						}
+					}
+				}
+			}
+
+			// If Limelight detected a target but it is inside an obstacle, stop seeking it immediately.
+			if (!targetFound) {
+				lastSeenTime = -10.0;
+				lastForward = 0.0;
+				lastTurn = 0.0;
+				txVelocity = 0.0;
+				distVelocity = 0.0;
+			}
+		}
+
+		if (targetFound) {
 			lastSeenTime = now;
-			double tx = result.getTx();
-			double ty = result.getTy();
-			double rawDist = distanceToBall(ty);
+			double rawDist = distanceToBall(selectedTy);
 			double dt = lastUpdateTime > 0.0 ? Math.max(0.01, now - lastUpdateTime) : 0.02;
 			double alpha = 0.35;
-			double txF = lastUpdateTime > 0.0 ? (alpha * tx + (1.0 - alpha) * lastTx) : tx;
+			double txF = lastUpdateTime > 0.0 ? (alpha * selectedTx + (1.0 - alpha) * lastTx) : selectedTx;
 			double dF = lastUpdateTime > 0.0 ? (alpha * rawDist + (1.0 - alpha) * lastDist) : rawDist;
 
 			txVelocity = (txF - lastTx) / dt;
@@ -425,11 +503,15 @@ public class PurpleDrive
 		double cosH = Math.cos(heading);
 		double sinH = Math.sin(heading);
 
-		double cmdFx = forward * cosH - strafe * sinH;
-		double cmdFy = forward * sinH + strafe * cosH;
+		double origCmdFx = forward * cosH - strafe * sinH;
+		double origCmdFy = forward * sinH + strafe * cosH;
+		double cmdFx = origCmdFx;
+		double cmdFy = origCmdFy;
 
 		double repX = 0.0;
 		double repY = 0.0;
+		double tanX = 0.0;
+		double tanY = 0.0;
 		double avoidR = ROBOT_RADIUS + AVOID_SAFETY_MARGIN;
 
 		for (Obstacle obs : obstacles) {
@@ -454,18 +536,39 @@ public class PurpleDrive
 				}
 
 				double dot = cmdFx * nx + cmdFy * ny;
-				if (dot < 0.0) { cmdFx -= dot * nx; cmdFy -= dot * ny; }
+				if (dot < 0.0) {
+					cmdFx -= dot * nx;
+					cmdFy -= dot * ny;
+				}
+
+				double t1x = -ny;
+				double t1y = nx;
+				double t2x = ny;
+				double t2y = -nx;
+
+				double dot_t = origCmdFx * t1x + origCmdFy * t1y;
+				double tx, ty;
+				if (Math.abs(dot_t) > 1e-4) {
+					if (dot_t > 0) { tx = t1x; ty = t1y; }
+					else { tx = t2x; ty = t2y; }
+				} else {
+					double centerDot = (rx - obs.x) * t1x + (ry - obs.y) * t1y;
+					if (centerDot >= 0) { tx = t1x; ty = t1y; }
+					else { tx = t2x; ty = t2y; }
+				}
 
 				double pen = avoidR - dist;
 				double norm = pen / avoidR;
 				double str = AVOID_GAIN * (norm * norm);
 				repX += nx * str;
 				repY += ny * str;
+				tanX += tx * (AVOID_TANGENT_GAIN * str);
+				tanY += ty * (AVOID_TANGENT_GAIN * str);
 			}
 		}
 
-		cmdFx += repX;
-		cmdFy += repY;
+		cmdFx += repX + tanX;
+		cmdFy += repY + tanY;
 
 		double adjF = cmdFx * cosH + cmdFy * sinH;
 		double adjS = -cmdFx * sinH + cmdFy * cosH;

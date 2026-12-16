@@ -260,10 +260,12 @@ public class PollenChaseTest extends PurpleOpMode
 		double tx = LimeUtil.getTx();
 		double ty = LimeUtil.getTy();
 		double dist = drive.distanceToBall(ty);
+		double[] targetPos = drive.getTargetFieldPosition(tx, ty);
+		boolean targetInObstacle = targetPos != null && PurpleDrive.isTargetInObstacle(targetPos[0], targetPos[1]);
 
 		DebugUtil.logAdd("=== LIME POLLEN CHASER ===");
 		DebugUtil.logAdd("[MODE] " + drive.mode() + " (Hold LT/A or Toggle X)");
-		DebugUtil.logAdd("[TARGET] VALID: " + hasTarget + " | TX: " + String.format(Locale.US, "%.2f deg", tx) + " | TY: " + String.format(Locale.US, "%.2f deg", ty));
+		DebugUtil.logAdd("[TARGET] VALID: " + hasTarget + " | IN OBSTACLE: " + targetInObstacle + " | TX: " + String.format(Locale.US, "%.2f deg", tx) + " | TY: " + String.format(Locale.US, "%.2f deg", ty));
 		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", PurpleDrive.STOP_DIST_IN) + ")");
 		DebugUtil.logAdd("[OBSTACLES] COUNT: " + PurpleDrive.obstacles.size() + " | AVOIDANCE: " + (PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED"));
 		DebugUtil.logAdd("[INPUT] Stick Y: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_y) + " | Stick X: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_x));

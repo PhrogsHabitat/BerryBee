@@ -30,4 +30,9 @@ public final class Constants
 	// Debug mode toggle
 	public static final boolean DEBUG_MODE = false;
 
+	// Pipeline index
+	public static final int YELLOW_NECTOR = 1;
+	public static final int RED_NECTOR = 2;
+	public static final int BLUE_NECTOR = 3;
+
 }

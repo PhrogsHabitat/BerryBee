@@ -67,6 +67,7 @@ public class TeleOp extends PurpleOpMode
 
 		vaccum = new Vaccum(hardwareMap);
 		drive  = new PurpleDrive(hardwareMap, vaccum);
+		PurpleDrive.setAvoidance(true);
 
 		// Load previous pose for telemetry, but match original behavior
 		// (always start at DEFAULT_START, ignore restored pose).
