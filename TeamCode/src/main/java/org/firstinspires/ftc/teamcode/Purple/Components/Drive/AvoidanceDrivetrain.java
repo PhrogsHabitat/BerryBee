@@ -33,7 +33,7 @@ public class AvoidanceDrivetrain implements Drivetrain {
         Pose pose = poseSupplier.get();
         if (pose != null) {
             double[] safe = PurpleDrive.applyObstacleAvoidanceStatic(
-                    forward, strafe, pose, PurpleDrive.MAX_POWER);
+                    forward, strafe, pose, 1.0);
             forward = safe[0];
             strafe  = safe[1];
         }

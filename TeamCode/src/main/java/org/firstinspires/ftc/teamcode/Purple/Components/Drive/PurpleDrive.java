@@ -52,7 +52,7 @@ public class PurpleDrive
 
 		public boolean contains(double px, double py, double margin) {
 			return px >= (getMinX() - margin) && px <= (getMaxX() + margin) &&
-			       py >= (getMinY() - margin) && py <= (getMaxY() + margin);
+					py >= (getMinY() - margin) && py <= (getMaxY() + margin);
 		}
 	}
 
@@ -83,8 +83,11 @@ public class PurpleDrive
 	public static double INTAKE_POWER = 0.6;
 
 	public static double MAX_POWER = 0.75;
-	public static double SEARCH_SPIN_POWER = 0.45;
+	public static double SEARCH_SPIN_POWER = -0.45;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
+	public static double STABLE_TX_TOLERANCE = 5.0;
+	public static double MAX_TARGET_TX_VELOCITY = 25.0;
+	public static double STABLE_TIME_SEC = 0.10;
 	public static double REVERSE_TURN = -1.0;
 
 	public static double CAMERA_HEIGHT_IN = 8.75;
@@ -95,17 +98,27 @@ public class PurpleDrive
 
 	public static boolean AVOID_OBSTACLES = true;
 	public static double AVOID_SAFETY_MARGIN = 4.0;
-	public static double AVOID_GAIN = 2.0;
-	public static double AVOID_TANGENT_GAIN = 1.0;
+	public static double AVOID_GAIN = 5.0;
+	public static double AVOID_TANGENT_BIAS = 0.2;
+	public static double AVOID_TANGENT_INFER_THRESHOLD = 0.05;
 	public static double ROBOT_RADIUS = 9.0;
-	public static double POLLEN_OBSTACLE_MARGIN = 0.0;
+	public static double POLLEN_OBSTACLE_MARGIN = 0.5;
 
 	public static List<Obstacle> obstacles = new ArrayList<>(List.of(
 			new Obstacle(46.5, 72, 10, 45),
 			new Obstacle(109, 71.5, 80, 142),
 			new Obstacle(2, 49, 10, 10),
-			new Obstacle(48.5, 142, 10, 10)
+			new Obstacle(48.5, 142, 10, 10),
+			new Obstacle (71, 71, 50, 50),
+
+			// Corners of field
+			new Obstacle(0, 0, 15, 15),
+			new Obstacle(0, 142, 15, 15)
 	));
+
+	// Tracks the most recent mode so the static avoidance helper knows whether
+	// it is running under path following (auto) vs. teleop.
+	private static Mode latestMode = Mode.MANUAL;
 
 	public static void setAvoidance(boolean enabled) {
 		AVOID_OBSTACLES = enabled;
@@ -166,6 +179,26 @@ public class PurpleDrive
 	private double distVelocity = 0.0;
 	private double lastTurn = 0.0;
 	private double lastForward = 0.0;
+	private boolean targetIsStable = false;
+	private double alignedStartTime = -1.0;
+
+	private double[] secondBallFieldPos = null;
+	private double secondBallTime = -10.0;
+	private double lastSearchSpinDir = 1.0;
+
+	private static class TargetCandidate {
+		final double tx;
+		final double ty;
+		final double dist;
+		final double[] fieldPos;
+
+		TargetCandidate(double tx, double ty, double dist, double[] fieldPos) {
+			this.tx = tx;
+			this.ty = ty;
+			this.dist = dist;
+			this.fieldPos = fieldPos;
+		}
+	}
 
 	private Pose zeroOrigin;
 
@@ -207,6 +240,10 @@ public class PurpleDrive
 	public double lastDist() { return lastDist; }
 	public double txVelocity() { return txVelocity; }
 	public double distVelocity() { return distVelocity; }
+	public boolean targetIsStable() { return targetIsStable; }
+	public double alignedStartTime() { return alignedStartTime; }
+	public double[] secondBallFieldPos() { return secondBallFieldPos; }
+	public boolean hasSecondBallMemory() { return secondBallFieldPos != null; }
 
 	public void setInputs(double forward, double strafe, double turn) {
 		this.inputForward = forward;
@@ -247,6 +284,7 @@ public class PurpleDrive
 			double d = Math.sqrt(dx * dx + dy * dy);
 			if (d <= SNAP_RANGE && d < bestDist) { bestDist = d; best = p; }
 		}
+
 		if (best == null) return false;
 		follower.hold(best);
 		activeSnapPoint = best;
@@ -267,6 +305,8 @@ public class PurpleDrive
 	public void chasePollen() {
 		lastSeenTime = -10.0; lastUpdateTime = 0.0; lastTx = 0.0; lastDist = 0.0;
 		txVelocity = 0.0; distVelocity = 0.0; lastTurn = 0.0; lastForward = 0.0;
+		targetIsStable = false; alignedStartTime = -1.0;
+		secondBallFieldPos = null; secondBallTime = -10.0; lastSearchSpinDir = 1.0;
 		mode = Mode.CHASE;
 	}
 
@@ -313,6 +353,8 @@ public class PurpleDrive
 	public void setPose(Pose p) { follower.setPose(p); }
 
 	public void update() {
+		latestMode = this.mode;
+
 		if (vaccum != null) vaccum.update();
 
 		switch (mode) {
@@ -359,6 +401,23 @@ public class PurpleDrive
 
 	private void doSnap() { wasSnapArrived = !follower.isBusy(); }
 
+	private void addCandidateIfValid(List<TargetCandidate> list, double tx, double ty) {
+		double dist = distanceToBall(ty);
+		if (dist <= 0.0) return;
+		double[] pos = getTargetFieldPosition(tx, ty);
+		if (pos == null) return;
+		if (isTargetInObstacle(pos[0], pos[1])) return;
+
+		for (TargetCandidate c : list) {
+			double dx = c.fieldPos[0] - pos[0];
+			double dy = c.fieldPos[1] - pos[1];
+			if (Math.hypot(dx, dy) < 3.0) {
+				return;
+			}
+		}
+		list.add(new TargetCandidate(tx, ty, dist, pos));
+	}
+
 	private void doChase() {
 		double now = runtime.seconds();
 		boolean hasTarget = LimeUtil.hasValidTarget();
@@ -370,39 +429,65 @@ public class PurpleDrive
 		boolean targetFound = false;
 
 		if (valid) {
-			double primaryTx = result.getTx();
-			double primaryTy = result.getTy();
-			double[] primaryPos = getTargetFieldPosition(primaryTx, primaryTy);
+			List<TargetCandidate> candidates = new ArrayList<>();
 
-			if (primaryPos != null && !isTargetInObstacle(primaryPos[0], primaryPos[1])) {
-				selectedTx = primaryTx;
-				selectedTy = primaryTy;
+			// Check color pipeline results
+			List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+			if (colorResults != null) {
+				for (LLResultTypes.ColorResult cr : colorResults) {
+					addCandidateIfValid(candidates, cr.getTargetXDegrees(), cr.getTargetYDegrees());
+				}
+			}
+
+			// Check detector pipeline results
+			List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
+			if (detectorResults != null) {
+				for (LLResultTypes.DetectorResult dr : detectorResults) {
+					addCandidateIfValid(candidates, dr.getTargetXDegrees(), dr.getTargetYDegrees());
+				}
+			}
+
+			// Fallback: If no color/detector candidates found, check primary result (tx, ty)
+			if (candidates.isEmpty()) {
+				if (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() > 0.0) {
+					addCandidateIfValid(candidates, result.getTx(), result.getTy());
+				}
+			}
+
+			if (!candidates.isEmpty()) {
+				// Sort candidates by ground distance ascending (closest first)
+				candidates.sort((a, b) -> Double.compare(a.dist, b.dist));
+
+				TargetCandidate primary = candidates.get(0);
+				selectedTx = primary.tx;
+				selectedTy = primary.ty;
 				targetFound = true;
-			} else {
-				// Primary target is inside an obstacle. Check secondary color results if available.
-				List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-				if (colorResults != null) {
-					for (LLResultTypes.ColorResult cr : colorResults) {
-						double cTx = cr.getTargetXDegrees();
-						double cTy = cr.getTargetYDegrees();
-						double[] cPos = getTargetFieldPosition(cTx, cTy);
-						if (cPos != null && !isTargetInObstacle(cPos[0], cPos[1])) {
-							selectedTx = cTx;
-							selectedTy = cTy;
-							targetFound = true;
-							break;
-						}
+
+				// Track or update position of the second closest ball
+				if (candidates.size() >= 2) {
+					TargetCandidate secondary = candidates.get(1);
+					secondBallFieldPos = secondary.fieldPos;
+					secondBallTime = now;
+				} else if (secondBallFieldPos != null && primary.fieldPos != null) {
+					// If only one target is in view, check if primary matches our remembered second ball
+					double dx = primary.fieldPos[0] - secondBallFieldPos[0];
+					double dy = primary.fieldPos[1] - secondBallFieldPos[1];
+					if (Math.hypot(dx, dy) < 8.0) {
+						// Primary target is the remembered second ball; clear memory as we are now chasing it
+						secondBallFieldPos = null;
 					}
 				}
 			}
 
-			// If Limelight detected a target but it is inside an obstacle, stop seeking it immediately.
+			// If Limelight detected targets but all were inside obstacles or invalid, stop seeking
 			if (!targetFound) {
 				lastSeenTime = -10.0;
 				lastForward = 0.0;
 				lastTurn = 0.0;
 				txVelocity = 0.0;
 				distVelocity = 0.0;
+				targetIsStable = false;
+				alignedStartTime = -1.0;
 			}
 		}
 
@@ -414,25 +499,47 @@ public class PurpleDrive
 			double txF = lastUpdateTime > 0.0 ? (alpha * selectedTx + (1.0 - alpha) * lastTx) : selectedTx;
 			double dF = lastUpdateTime > 0.0 ? (alpha * rawDist + (1.0 - alpha) * lastDist) : rawDist;
 
-			txVelocity = (txF - lastTx) / dt;
-			distVelocity = (dF - lastDist) / dt;
+			txVelocity = lastUpdateTime > 0.0 ? (txF - lastTx) / dt : 0.0;
+			distVelocity = lastUpdateTime > 0.0 ? (dF - lastDist) / dt : 0.0;
 
 			lastTx = txF;
 			lastDist = dF;
 			lastUpdateTime = now;
 
+			boolean isAligned = Math.abs(txF) <= STABLE_TX_TOLERANCE;
+			boolean isLowVelocity = Math.abs(txVelocity) <= MAX_TARGET_TX_VELOCITY;
+
+			if (!targetIsStable) {
+				if (isAligned && isLowVelocity) {
+					if (alignedStartTime < 0.0) {
+						alignedStartTime = now;
+					}
+					if ((now - alignedStartTime) >= STABLE_TIME_SEC) {
+						targetIsStable = true;
+					}
+				} else {
+					alignedStartTime = -1.0;
+				}
+			}
+
 			double turn = clip(txF * TURN_KP * REVERSE_TURN);
+			double forward = 0.0;
 
-			// Math.max ensures the error is never negative (which would reverse the robot)
-			double distErr = Math.max(0.0, dF - STOP_DIST_IN);
-			double align = MathUtil.clamp(1.0 - (Math.abs(txF) / 30.0), 0.15, 1.0);
-			double forward = clip(distErr * DRIVE_KP * align);
+			// Once target is faced and stable, engage forward drive and chase continuously
+			if (targetIsStable) {
+				// Math.max ensures the error is never negative (which would reverse the robot)
+				double distErr = Math.max(0.0, dF - STOP_DIST_IN);
+				double align = MathUtil.clamp(1.0 - (Math.abs(txF) / 30.0), 0.15, 1.0);
+				forward = clip(distErr * DRIVE_KP * align);
 
-			// If we are close enough to intake, force a minimum forward power to push into the pollen
-			if (dF <= INTAKE_DIST && Math.abs(txF) < TX_ALIGN_THRESHOLD) {
-				forward = clip(Math.max(forward, INTAKE_POWER));
-				if (AUTO_INTAKE) {
-					vaccum.setPower(1.0);
+				// If we are close enough to intake, force a minimum forward power to push into the pollen
+				if (dF <= INTAKE_DIST && Math.abs(txF) < TX_ALIGN_THRESHOLD) {
+					forward = clip(Math.max(forward, INTAKE_POWER));
+					if (AUTO_INTAKE) {
+						vaccum.setPower(1.0);
+					}
+				} else if (AUTO_INTAKE) {
+					vaccum.setPower(0.0);
 				}
 			} else if (AUTO_INTAKE) {
 				vaccum.setPower(0.0);
@@ -460,7 +567,41 @@ public class PurpleDrive
 
 				drive(pFwd * decay, 0.0, pTurn * decay);
 			} else {
-				drive(0.0, 0.0, SEARCH_SPIN_POWER);
+				targetIsStable = false;
+				alignedStartTime = -1.0;
+
+				double spinPower = SEARCH_SPIN_POWER;
+
+				if (secondBallFieldPos != null) {
+					if (now - secondBallTime > 10.0) {
+						secondBallFieldPos = null;
+					} else {
+						Pose currentPose = follower.pose();
+						if (currentPose != null) {
+							double dx = secondBallFieldPos[0] - currentPose.x();
+							double dy = secondBallFieldPos[1] - currentPose.y();
+							if (Math.hypot(dx, dy) < ROBOT_RADIUS) {
+								// Reached remembered position without seeing a ball; clear memory
+								secondBallFieldPos = null;
+							} else {
+								double angleToBall = Math.atan2(dy, dx);
+								double angleError = MathUtil.normalizeAngle(angleToBall - currentPose.heading());
+								if (angleError < 0) {
+									spinPower = -SEARCH_SPIN_POWER;
+								} else {
+									spinPower = SEARCH_SPIN_POWER;
+								}
+								lastSearchSpinDir = Math.signum(spinPower);
+							}
+						} else {
+							spinPower = SEARCH_SPIN_POWER * lastSearchSpinDir;
+						}
+					}
+				} else {
+					spinPower = SEARCH_SPIN_POWER * lastSearchSpinDir;
+				}
+
+				drive(0.0, 0.0, spinPower);
 				if (AUTO_INTAKE) vaccum.setPower(0.0);
 			}
 		}
@@ -496,6 +637,10 @@ public class PurpleDrive
 		if (!AVOID_OBSTACLES || obstacles.isEmpty() || pose == null) {
 			return new double[]{ forward, strafe };
 		}
+
+		// Tangential bias only applies under path following (auto). Teleop keeps
+		// the pure projection + repulsion behavior.
+		boolean applyBias = (latestMode == Mode.PATH) && (AVOID_TANGENT_BIAS > 0.0);
 
 		double rx = pose.x();
 		double ry = pose.y();
@@ -535,35 +680,62 @@ public class PurpleDrive
 					dist = 0.001;
 				}
 
+				// Remove into-obstacle component of the command.
 				double dot = cmdFx * nx + cmdFy * ny;
 				if (dot < 0.0) {
 					cmdFx -= dot * nx;
 					cmdFy -= dot * ny;
 				}
 
-				double t1x = -ny;
-				double t1y = nx;
-				double t2x = ny;
-				double t2y = -nx;
-
-				double dot_t = origCmdFx * t1x + origCmdFy * t1y;
-				double tx, ty;
-				if (Math.abs(dot_t) > 1e-4) {
-					if (dot_t > 0) { tx = t1x; ty = t1y; }
-					else { tx = t2x; ty = t2y; }
-				} else {
-					double centerDot = (rx - obs.x) * t1x + (ry - obs.y) * t1y;
-					if (centerDot >= 0) { tx = t1x; ty = t1y; }
-					else { tx = t2x; ty = t2y; }
-				}
-
+				// Normal repulsion.
 				double pen = avoidR - dist;
 				double norm = pen / avoidR;
 				double str = AVOID_GAIN * (norm * norm);
 				repX += nx * str;
 				repY += ny * str;
-				tanX += tx * (AVOID_TANGENT_GAIN * str);
-				tanY += ty * (AVOID_TANGENT_GAIN * str);
+
+				// Small tangential bias to break the symmetric deadlock where
+				// the follower's tangential component is ~zero.
+				if (applyBias) {
+					// Direction: prefer the follower's original tangential
+					// direction; otherwise pick the nearest corner of the closest
+					// face (shorter way around).
+					double origDot = origCmdFx * nx + origCmdFy * ny;
+					double origTanX = origCmdFx - origDot * nx;
+					double origTanY = origCmdFy - origDot * ny;
+					double origTanMag = Math.hypot(origTanX, origTanY);
+
+					double bx, by;
+					if (origTanMag > AVOID_TANGENT_INFER_THRESHOLD) {
+						bx = origTanX / origTanMag;
+						by = origTanY / origTanMag;
+					} else {
+						boolean onXFace = (cx == rx);
+						boolean onYFace = (cy == ry);
+						if (onXFace && !onYFace) {
+							double leftDist = rx - (obs.x - hw);
+							double rightDist = (obs.x + hw) - rx;
+							bx = (leftDist < rightDist) ? -1.0 : 1.0;
+							by = 0.0;
+						} else if (onYFace && !onXFace) {
+							double botDist = ry - (obs.y - hh);
+							double topDist = (obs.y + hh) - ry;
+							bx = 0.0;
+							by = (botDist < topDist) ? -1.0 : 1.0;
+						} else {
+							// Corner or inside: clockwise tangent.
+							bx = ny;
+							by = -nx;
+						}
+					}
+
+					double curTan = cmdFx * bx + cmdFy * by;
+					if (Math.abs(curTan) < AVOID_TANGENT_BIAS) {
+						double delta = AVOID_TANGENT_BIAS - curTan;
+						tanX += bx * delta;
+						tanY += by * delta;
+					}
+				}
 			}
 		}
 

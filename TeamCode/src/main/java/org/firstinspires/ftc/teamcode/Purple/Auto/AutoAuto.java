@@ -27,7 +27,7 @@ public class AutoAuto extends PurpleOpMode {
     private static final long SAVE_INTERVAL_MS = 1000;
 
     private final ElapsedTime chaseTimer = new ElapsedTime();
-    private static final double CHASE_MAX_SEC = 15.0;
+    private static final double CHASE_MAX_SEC = 5.0;
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
@@ -35,8 +35,8 @@ public class AutoAuto extends PurpleOpMode {
 
     // Every pose declared by the Pedro export is emitted below, including start.
     private final Pose poseStartPose = new Pose(56, 10, Math.toRadians(270));
-    private final Pose posePollenShoot = new Pose(50, 19, Math.toRadians(240));
-    private final Pose posePollenShoot2 = new Pose(50.01, 19, Math.toRadians(240));
+    private final Pose posePollenShoot = new Pose(37, 19, Math.toRadians(230));
+    private final Pose posePollenShoot2 = new Pose(37.01, 19, Math.toRadians(320));
     private final Pose poseNectorPose1 = new Pose(10, 86, Math.toRadians(90));
     private final Pose poseNectorPose2 = new Pose(10, 95, Math.toRadians(90));
     private final Pose poseNectorShoot = new Pose(39, 125, Math.toRadians(128));
@@ -82,8 +82,8 @@ public class AutoAuto extends PurpleOpMode {
                 .onComplete(() -> path4OnComplete());
 
         PurplePath spotPath2 = new PurplePath.Line("chase", poseNectorShoot2, 1.5)
-                .onStart(() -> path4OnStart())
-                .onComplete(() -> path4OnComplete());
+                .onStart(() -> spotPath2OnStart())
+                .onComplete(() -> spotPath2OnComplete());
 
         PurplePath path5 = new PurplePath.Line("nectorPose3", poseNectorPose3, 1.5)
                 .onStart(() -> path5OnStart())
