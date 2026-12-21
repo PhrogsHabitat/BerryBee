@@ -7,7 +7,11 @@ import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.teamcode.Purple.Names;
 
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
@@ -32,13 +36,13 @@ public class BasicAuto2 extends PurpleOpMode {
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
-    private static final long SAVE_INTERVAL_MS = 1000;
+    private static final long SAVE_INTERVAL_MS = 150;
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
     public boolean shouldSuck = false;
 
-    private final Pose startPose = new Pose(60, 132, Math.toRadians(90));
+    private final Pose startPose = new Pose(58, 133, Math.toRadians(90));
 
     private final Pose waitPose = new Pose(60, 120, Math.toRadians(90));
     private final Pose movePose = new Pose(48, 126, Math.toRadians(90));
@@ -136,6 +140,7 @@ public class BasicAuto2 extends PurpleOpMode {
     }
     public void path2Oncomplete()
     {
+
         shouldFlick = true;
     }
 
@@ -296,7 +301,7 @@ public class BasicAuto2 extends PurpleOpMode {
         }
 
         Pose finalPose = follower.pose();
-        if (finalPose == null)
+        if (finalPose == null || Double.isNaN(finalPose.x()) || Double.isNaN(finalPose.y()) || Double.isNaN(finalPose.heading()))
         {
             return;
         }
@@ -309,10 +314,42 @@ public class BasicAuto2 extends PurpleOpMode {
         PurpleMemory.Instance.persist().setAll(values);
     }
 
+    private void holdAndKillMomentum(double durationSec)
+    {
+        if (follower == null) return;
+        Pose current = follower.pose();
+        if (current == null || Double.isNaN(current.x()) || Double.isNaN(current.y()) || Double.isNaN(current.heading()))
+        {
+            return;
+        }
+
+        follower.hold(current);
+
+        ElapsedTime timer = new ElapsedTime();
+        while (timer.seconds() < durationSec && !Thread.currentThread().isInterrupted())
+        {
+            follower.update();
+            try
+            {
+                Thread.sleep(10);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+    }
+
     @Override
     public void destroy()
     {
+        holdAndKillMomentum(1.0);
         savePose();
+        if (follower != null)
+        {
+            follower.stop();
+        }
     }
 
 }

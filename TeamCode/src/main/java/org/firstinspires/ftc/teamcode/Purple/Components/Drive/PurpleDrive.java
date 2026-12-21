@@ -5,8 +5,11 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -201,9 +204,11 @@ public class PurpleDrive
 	}
 
 	private Pose zeroOrigin;
+	public final HardwareMap hardwareMap;
 
 	public PurpleDrive(HardwareMap hardwareMap, Vaccum vaccum)
 	{
+		this.hardwareMap = hardwareMap;
 		this.follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
 		this.vaccum = vaccum;
 
@@ -216,12 +221,48 @@ public class PurpleDrive
 		runtime.reset();
 	}
 
+	public static double STOP_HOLD_DURATION_SEC = 0.8;
+
 	public static void startLime(HardwareMap hardwareMap, int pipelineIndex) {
 		LimeUtil.start(hardwareMap, 100);
 		LimeUtil.setPipeline(pipelineIndex);
 	}
 
+	public void holdAndKillMomentum(double durationSec) {
+		if (follower == null) return;
+		Pose current = follower.pose();
+		if (current == null || Double.isNaN(current.x()) || Double.isNaN(current.y()) || Double.isNaN(current.heading())) {
+			return;
+		}
+
+		// Set BRAKE mode on drive motors to actively stop momentum
+		try {
+			if (hardwareMap != null) {
+				String[] motorNames = {Names.FRONTLEFT, Names.FRONTRIGHT, Names.BACKLEFT, Names.BACKRIGHT};
+				for (String name : motorNames) {
+					try {
+						DcMotorEx motor = hardwareMap.get(DcMotorEx.class, name);
+						if (motor != null) {
+							motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+						}
+					} catch (Exception ignored) {}
+				}
+			}
+		} catch (Exception ignored) {}
+
+		follower.hold(current);
+		mode = Mode.HOLD;
+
+		ElapsedTime timer = new ElapsedTime();
+		while (timer.seconds() < durationSec) {
+			follower.update();
+			android.os.SystemClock.sleep(10);
+		}
+	}
+
 	public void destroy() {
+		holdAndKillMomentum(STOP_HOLD_DURATION_SEC);
+		savePose();
 		follower.stop();
 		if (vaccum != null) vaccum.stop();
 		LimeUtil.stop();
@@ -306,7 +347,10 @@ public class PurpleDrive
 		lastSeenTime = -10.0; lastUpdateTime = 0.0; lastTx = 0.0; lastDist = 0.0;
 		txVelocity = 0.0; distVelocity = 0.0; lastTurn = 0.0; lastForward = 0.0;
 		targetIsStable = false; alignedStartTime = -1.0;
-		secondBallFieldPos = null; secondBallTime = -10.0; lastSearchSpinDir = 1.0;
+		if (runtime.seconds() - secondBallTime > 10.0) {
+			secondBallFieldPos = null; secondBallTime = -10.0;
+		}
+		lastSearchSpinDir = 1.0;
 		mode = Mode.CHASE;
 	}
 
@@ -329,7 +373,7 @@ public class PurpleDrive
 	public void savePose() {
 		if (PurpleMemory.Instance == null || PurpleMemory.Instance.persist() == null) return;
 		Pose p = follower.pose();
-		if (p == null) return;
+		if (p == null || Double.isNaN(p.x()) || Double.isNaN(p.y()) || Double.isNaN(p.heading())) return;
 		Map<String, String> values = new HashMap<>();
 		values.put("PrevX", String.valueOf(p.x()));
 		values.put("PrevY", String.valueOf(p.y()));
@@ -338,15 +382,53 @@ public class PurpleDrive
 	}
 
 	public void restorePose(Pose fallbackPose) {
+		if (PurpleMemory.Instance == null || PurpleMemory.Instance.persist() == null) {
+			follower.setPose(fallbackPose);
+			follower.update();
+			return;
+		}
+
+		// Ensure Pinpoint hardware has completed IMU calibration before restoring pose
 		try {
-			Pose p = new Pose(
-					Double.parseDouble(PurpleMemory.Instance.persist().get("PrevX", "0")),
-					Double.parseDouble(PurpleMemory.Instance.persist().get("PrevY", "0")),
-					Math.toRadians(Double.parseDouble(PurpleMemory.Instance.persist().get("PrevHeading", "0")))
-			);
+			GoBildaPinpointDriver pinpoint = hardwareMap != null ?
+					hardwareMap.get(GoBildaPinpointDriver.class, "odo") : null;
+			if (pinpoint != null) {
+				long startTime = System.currentTimeMillis();
+				while (pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.CALIBRATING
+						&& (System.currentTimeMillis() - startTime) < 1500) {
+					try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+					pinpoint.update();
+				}
+			}
+		} catch (Exception ignored) {}
+
+		try {
+			String xStr = PurpleMemory.Instance.persist().get("PrevX");
+			String yStr = PurpleMemory.Instance.persist().get("PrevY");
+			String headingStr = PurpleMemory.Instance.persist().get("PrevHeading");
+
+			if (xStr == null || yStr == null || headingStr == null) {
+				follower.setPose(fallbackPose);
+				follower.update();
+				return;
+			}
+
+			double x = Double.parseDouble(xStr);
+			double y = Double.parseDouble(yStr);
+			double headingDeg = Double.parseDouble(headingStr);
+
+			if (Double.isNaN(x) || Double.isNaN(y) || Double.isNaN(headingDeg)) {
+				follower.setPose(fallbackPose);
+				follower.update();
+				return;
+			}
+
+			Pose p = new Pose(x, y, Math.toRadians(headingDeg));
 			follower.setPose(p);
+			follower.update();
 		} catch (Exception e) {
 			follower.setPose(fallbackPose);
+			follower.update();
 		}
 	}
 
@@ -356,6 +438,8 @@ public class PurpleDrive
 		latestMode = this.mode;
 
 		if (vaccum != null) vaccum.update();
+
+		updateTargetCandidates();
 
 		switch (mode) {
 			case MANUAL:   doManual();   break;
@@ -418,19 +502,13 @@ public class PurpleDrive
 		list.add(new TargetCandidate(tx, ty, dist, pos));
 	}
 
-	private void doChase() {
+	public List<TargetCandidate> updateTargetCandidates() {
 		double now = runtime.seconds();
 		boolean hasTarget = LimeUtil.hasValidTarget();
 		LLResult result = hasTarget ? LimeUtil.getResult() : null;
-		boolean valid = result != null && result.isValid();
+		List<TargetCandidate> candidates = new ArrayList<>();
 
-		double selectedTx = 0.0;
-		double selectedTy = 0.0;
-		boolean targetFound = false;
-
-		if (valid) {
-			List<TargetCandidate> candidates = new ArrayList<>();
-
+		if (result != null && result.isValid()) {
 			// Check color pipeline results
 			List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
 			if (colorResults != null) {
@@ -458,37 +536,54 @@ public class PurpleDrive
 				// Sort candidates by ground distance ascending (closest first)
 				candidates.sort((a, b) -> Double.compare(a.dist, b.dist));
 
-				TargetCandidate primary = candidates.get(0);
-				selectedTx = primary.tx;
-				selectedTy = primary.ty;
-				targetFound = true;
-
 				// Track or update position of the second closest ball
 				if (candidates.size() >= 2) {
 					TargetCandidate secondary = candidates.get(1);
 					secondBallFieldPos = secondary.fieldPos;
 					secondBallTime = now;
-				} else if (secondBallFieldPos != null && primary.fieldPos != null) {
+				} else if (secondBallFieldPos != null && candidates.get(0).fieldPos != null) {
 					// If only one target is in view, check if primary matches our remembered second ball
-					double dx = primary.fieldPos[0] - secondBallFieldPos[0];
-					double dy = primary.fieldPos[1] - secondBallFieldPos[1];
+					double dx = candidates.get(0).fieldPos[0] - secondBallFieldPos[0];
+					double dy = candidates.get(0).fieldPos[1] - secondBallFieldPos[1];
 					if (Math.hypot(dx, dy) < 8.0) {
 						// Primary target is the remembered second ball; clear memory as we are now chasing it
 						secondBallFieldPos = null;
 					}
 				}
 			}
+		}
 
-			// If Limelight detected targets but all were inside obstacles or invalid, stop seeking
-			if (!targetFound) {
-				lastSeenTime = -10.0;
-				lastForward = 0.0;
-				lastTurn = 0.0;
-				txVelocity = 0.0;
-				distVelocity = 0.0;
-				targetIsStable = false;
-				alignedStartTime = -1.0;
-			}
+		if (secondBallFieldPos != null && (now - secondBallTime > 10.0)) {
+			secondBallFieldPos = null;
+		}
+
+		return candidates;
+	}
+
+	private void doChase() {
+		double now = runtime.seconds();
+		List<TargetCandidate> candidates = updateTargetCandidates();
+
+		double selectedTx = 0.0;
+		double selectedTy = 0.0;
+		boolean targetFound = false;
+
+		if (!candidates.isEmpty()) {
+			TargetCandidate primary = candidates.get(0);
+			selectedTx = primary.tx;
+			selectedTy = primary.ty;
+			targetFound = true;
+		}
+
+		// If Limelight detected targets but all were inside obstacles or invalid, stop seeking
+		if (!targetFound) {
+			lastSeenTime = -10.0;
+			lastForward = 0.0;
+			lastTurn = 0.0;
+			txVelocity = 0.0;
+			distVelocity = 0.0;
+			targetIsStable = false;
+			alignedStartTime = -1.0;
 		}
 
 		if (targetFound) {

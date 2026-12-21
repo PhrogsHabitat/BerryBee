@@ -7,7 +7,11 @@ import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.teamcode.Purple.Names;
 
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
@@ -32,7 +36,7 @@ public class BasicAuto extends PurpleOpMode {
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
-    private static final long SAVE_INTERVAL_MS = 1000;
+    private static final long SAVE_INTERVAL_MS = 150;
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
@@ -272,8 +276,8 @@ public class BasicAuto extends PurpleOpMode {
 
     public void exploToggle(boolean on)
     {
-        int motor1 = on ? 2900 : 0;
-        int motor2 = on ? 2900 : 0;
+        int motor1 = on ? 3100 : 0;
+        int motor2 = on ? 3100 : 0;
 
         explosher.setRPM(1, motor1);
         explosher.setRPM(2, motor2);
@@ -297,7 +301,7 @@ public class BasicAuto extends PurpleOpMode {
         }
 
         Pose finalPose = follower.pose();
-        if (finalPose == null)
+        if (finalPose == null || Double.isNaN(finalPose.x()) || Double.isNaN(finalPose.y()) || Double.isNaN(finalPose.heading()))
         {
             return;
         }
@@ -310,10 +314,53 @@ public class BasicAuto extends PurpleOpMode {
         PurpleMemory.Instance.persist().setAll(values);
     }
 
+    private void holdAndKillMomentum(double durationSec)
+    {
+        if (follower == null) return;
+        Pose current = follower.pose();
+        if (current == null || Double.isNaN(current.x()) || Double.isNaN(current.y()) || Double.isNaN(current.heading()))
+        {
+            return;
+        }
+
+        // Set BRAKE mode on drive motors to actively stop momentum
+        try
+        {
+            String[] motorNames = {Names.FRONTLEFT, Names.FRONTRIGHT, Names.BACKLEFT, Names.BACKRIGHT};
+            for (String name : motorNames)
+            {
+                try
+                {
+                    DcMotorEx motor = hardwareMap.get(DcMotorEx.class, name);
+                    if (motor != null)
+                    {
+                        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+                    }
+                }
+                catch (Exception ignored) {}
+            }
+        }
+        catch (Exception ignored) {}
+
+        follower.hold(current);
+
+        ElapsedTime timer = new ElapsedTime();
+        while (timer.seconds() < durationSec)
+        {
+            follower.update();
+            android.os.SystemClock.sleep(10);
+        }
+    }
+
     @Override
     public void destroy()
     {
+        holdAndKillMomentum(0.8);
         savePose();
+        if (follower != null)
+        {
+            follower.stop();
+        }
     }
 
 }

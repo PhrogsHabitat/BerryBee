@@ -263,15 +263,29 @@ public class PollenChaseTest extends PurpleOpMode
 	private void updateTelemetry()
 	{
 		boolean hasTarget = LimeUtil.hasValidTarget();
+		int targetCount = LimeUtil.getTargetCount();
+		boolean hasSecondBall = LimeUtil.hasSecondTarget();
 		double tx = LimeUtil.getTx();
 		double ty = LimeUtil.getTy();
 		double dist = drive.distanceToBall(ty);
 		double[] targetPos = drive.getTargetFieldPosition(tx, ty);
 		boolean targetInObstacle = targetPos != null && PurpleDrive.isTargetInObstacle(targetPos[0], targetPos[1]);
 
+		double secondTx = LimeUtil.getSecondTx();
+		double secondTy = LimeUtil.getSecondTy();
+		double secondDist = hasSecondBall ? drive.distanceToBall(secondTy) : 0.0;
+
+		boolean hasSecondBallMemory = drive.hasSecondBallMemory();
+		double[] secondBallPos = drive.secondBallFieldPos();
+		String secondBallPosStr = (hasSecondBallMemory && secondBallPos != null)
+				? String.format(Locale.US, "X: %.2f in, Y: %.2f in", secondBallPos[0], secondBallPos[1])
+				: "NONE";
+
 		DebugUtil.logAdd("=== LIME POLLEN CHASER ===");
 		DebugUtil.logAdd("[MODE] " + drive.mode() + " (Hold LT/A or Toggle X)");
-		DebugUtil.logAdd("[TARGET] VALID: " + hasTarget + " | IN OBSTACLE: " + targetInObstacle + " | TX: " + String.format(Locale.US, "%.2f deg", tx) + " | TY: " + String.format(Locale.US, "%.2f deg", ty));
+		DebugUtil.logAdd("[TARGET] VALID: " + hasTarget + " | COUNT: " + targetCount + " | IN OBSTACLE: " + targetInObstacle + " | TX: " + String.format(Locale.US, "%.2f deg", tx) + " | TY: " + String.format(Locale.US, "%.2f deg", ty));
+		DebugUtil.logAdd("[SECOND BALL] SEEN: " + hasSecondBall + (hasSecondBall ? String.format(Locale.US, " | TX2: %.2f deg | TY2: %.2f deg | DIST2: %.2f in", secondTx, secondTy, secondDist) : ""));
+		DebugUtil.logAdd("[SECOND BALL MEMORY] STORED: " + hasSecondBallMemory + " | POS: " + secondBallPosStr);
 		DebugUtil.logAdd("[TARGET STABILITY] TX VEL: " + String.format(Locale.US, "%.1f deg/s", drive.txVelocity()) + " | STABLE: " + drive.targetIsStable() + " | ALIGN TOL: " + String.format(Locale.US, "%.1f deg", PurpleDrive.STABLE_TX_TOLERANCE));
 		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", PurpleDrive.STOP_DIST_IN) + ")");
 		DebugUtil.logAdd("[OBSTACLES] COUNT: " + PurpleDrive.obstacles.size() + " | AVOIDANCE: " + (PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED"));
@@ -326,10 +340,39 @@ public class PollenChaseTest extends PurpleOpMode
 			panelsTelemetry.addData("Robot Heading (deg)", Math.toDegrees(heading));
 		}
 
+		// Render remembered second ball on field visualizer
+		if (drive.hasSecondBallMemory())
+		{
+			double[] secondBallPos = drive.secondBallFieldPos();
+			if (secondBallPos != null)
+			{
+				panelsField.setStyle(new Style("", "#FF9800", 2.0));
+				panelsField.moveCursor(secondBallPos[0], secondBallPos[1]);
+				panelsField.circle(3.0);
+			}
+		}
+
 		panelsTelemetry.addData("Drive Mode", drive.mode());
 		panelsTelemetry.addData("Target Valid", LimeUtil.hasValidTarget());
+		panelsTelemetry.addData("Target Count", LimeUtil.getTargetCount());
+		panelsTelemetry.addData("Second Ball Seen", LimeUtil.hasSecondTarget());
+		panelsTelemetry.addData("Second Ball Tracked", drive.hasSecondBallMemory());
+		if (drive.hasSecondBallMemory())
+		{
+			double[] pos = drive.secondBallFieldPos();
+			if (pos != null)
+			{
+				panelsTelemetry.addData("2nd Ball Pos X", String.format(Locale.US, "%.2f in", pos[0]));
+				panelsTelemetry.addData("2nd Ball Pos Y", String.format(Locale.US, "%.2f in", pos[1]));
+			}
+		}
 		panelsTelemetry.addData("Target TX", LimeUtil.getTx());
 		panelsTelemetry.addData("Target TY", LimeUtil.getTy());
+		if (LimeUtil.hasSecondTarget())
+		{
+			panelsTelemetry.addData("Second Ball TX", LimeUtil.getSecondTx());
+			panelsTelemetry.addData("Second Ball TY", LimeUtil.getSecondTy());
+		}
 		panelsTelemetry.addData("Obstacle Avoidance", PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED");
 		panelsTelemetry.addData("Obstacle Count", PurpleDrive.obstacles.size());
 		panelsTelemetry.addData("Loop Time (ms)", getRuntime());

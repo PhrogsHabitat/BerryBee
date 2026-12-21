@@ -129,9 +129,13 @@ public class Persist
 
 	private void saveProperties (Properties properties)
 	{
-		// Write to a sibling temp file first so a crash during writing can
-		// never leave the real file half-written.
-		File temp = new File(file.getParentFile(), file.getName() + ".tmp");
+		File parent = file.getParentFile();
+		if (parent != null && !parent.exists())
+		{
+			parent.mkdirs();
+		}
+
+		File temp = new File(parent, file.getName() + ".tmp");
 
 		try (FileOutputStream output = new FileOutputStream(temp))
 		{
@@ -140,22 +144,41 @@ public class Persist
 		}
 		catch (IOException e)
 		{
-			throw new RuntimeException("Failed to write persist temp file", e);
+			e.printStackTrace();
+			return;
 		}
 
-		// renameTo is atomic on the same filesystem (Linux/Android). If it
-		// fails because the target already exists, fall back to delete+rename.
 		if (!temp.renameTo(file))
 		{
-			if (file.exists() && !file.delete())
+			if (file.exists())
 			{
-				throw new RuntimeException("Failed to delete old persist file");
+				file.delete();
 			}
+
 			if (!temp.renameTo(file))
 			{
-				throw new RuntimeException("Failed to replace persist storage file");
+			// Fallback: if rename fails for any reason, copy contents directly
+			try (FileInputStream in = new FileInputStream(temp);
+				 FileOutputStream out = new FileOutputStream(file))
+			{
+				byte[] buffer = new byte[1024];
+				int bytesRead;
+				while ((bytesRead = in.read(buffer)) != -1)
+				{
+					out.write(buffer, 0, bytesRead);
+				}
+				out.getFD().sync();
+			}
+			catch (IOException e)
+			{
+				e.printStackTrace();
+			}
+			finally
+			{
+				temp.delete();
 			}
 		}
+	}
 	}
 
 	private void validateKey (String key)

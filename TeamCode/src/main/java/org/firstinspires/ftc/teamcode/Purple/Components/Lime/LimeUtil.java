@@ -159,6 +159,99 @@ public final class LimeUtil
 	}
 
 	/**
+	 * Gets total count of detected targets from Limelight (checking color and detector pipeline results).
+	 *
+	 * @return Number of detected targets.
+	 */
+	public static int getTargetCount ()
+	{
+		LLResult result = getResult();
+		if (result == null || !result.isValid())
+		{
+			return 0;
+		}
+
+		int count = 0;
+		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+		if (colorResults != null && !colorResults.isEmpty())
+		{
+			count += colorResults.size();
+		}
+		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
+		if (detectorResults != null && !detectorResults.isEmpty())
+		{
+			count += detectorResults.size();
+		}
+
+		if (count == 0 && (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() > 0.0))
+		{
+			count = 1;
+		}
+
+		return count;
+	}
+
+	/**
+	 * Gets whether a second target (second ball) is currently seen by Limelight.
+	 *
+	 * @return True when 2 or more targets are detected.
+	 */
+	public static boolean hasSecondTarget ()
+	{
+		return getTargetCount() >= 2;
+	}
+
+	/**
+	 * Gets horizontal target offset in degrees of the second detected target.
+	 *
+	 * @return Horizontal offset or 0 when unavailable.
+	 */
+	public static double getSecondTx ()
+	{
+		LLResult result = getResult();
+		if (result == null || !result.isValid())
+		{
+			return 0.0;
+		}
+		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+		if (colorResults != null && colorResults.size() >= 2)
+		{
+			return colorResults.get(1).getTargetXDegrees();
+		}
+		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
+		if (detectorResults != null && detectorResults.size() >= 2)
+		{
+			return detectorResults.get(1).getTargetXDegrees();
+		}
+		return 0.0;
+	}
+
+	/**
+	 * Gets vertical target offset in degrees of the second detected target.
+	 *
+	 * @return Vertical offset or 0 when unavailable.
+	 */
+	public static double getSecondTy ()
+	{
+		LLResult result = getResult();
+		if (result == null || !result.isValid())
+		{
+			return 0.0;
+		}
+		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+		if (colorResults != null && colorResults.size() >= 2)
+		{
+			return colorResults.get(1).getTargetYDegrees();
+		}
+		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
+		if (detectorResults != null && detectorResults.size() >= 2)
+		{
+			return detectorResults.get(1).getTargetYDegrees();
+		}
+		return 0.0;
+	}
+
+	/**
 	 * Gets horizontal target offset in degrees.
 	 *
 	 * @return Horizontal offset or 0 when unavailable.

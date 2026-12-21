@@ -24,7 +24,7 @@ public class AutoAuto extends PurpleOpMode {
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
-    private static final long SAVE_INTERVAL_MS = 1000;
+    private static final long SAVE_INTERVAL_MS = 150;
 
     private final ElapsedTime chaseTimer = new ElapsedTime();
     private static final double CHASE_MAX_SEC = 5.0;
@@ -259,7 +259,6 @@ public class AutoAuto extends PurpleOpMode {
     @Override
     public void destroy() {
         if (drive != null) {
-            drive.savePose();
             drive.destroy();
         }
     }

@@ -67,24 +67,11 @@ public class TeleOp extends PurpleOpMode
 
 		vaccum = new Vaccum(hardwareMap);
 		drive  = new PurpleDrive(hardwareMap, vaccum);
-		PurpleDrive.setAvoidance(true);
+		PurpleDrive.setAvoidance(false);
 
-		// Load previous pose for telemetry, but match original behavior
-		// (always start at DEFAULT_START, ignore restored pose).
-		try
-		{
-			prevPose = new Pose(
-					Double.parseDouble(PurpleMemory.Instance.persist().get("PrevX", "0")),
-					Double.parseDouble(PurpleMemory.Instance.persist().get("PrevY", "0")),
-					Math.toRadians(Double.parseDouble(PurpleMemory.Instance.persist().get("PrevHeading", "0")))
-			);
-		}
-		catch (Exception e)
-		{
-			DebugUtil.logAdd(e.getMessage());
-			prevPose = DEFAULT_START;
-		}
-		drive.setPose(DEFAULT_START);
+		// Restore saved pose from Autonomous if present, otherwise fallback to DEFAULT_START
+		drive.restorePose(DEFAULT_START);
+		prevPose = drive.pose();
 
 		explosher = new Explosher(hardwareMap);
 
@@ -128,8 +115,10 @@ public class TeleOp extends PurpleOpMode
 	@Override
 	public void destroy()
 	{
-		drive.savePose();
-		drive.destroy();
+		if (drive != null)
+		{
+			drive.destroy();
+		}
 		if (explosher != null) explosher.stop();
 	}
 
@@ -207,7 +196,7 @@ public class TeleOp extends PurpleOpMode
 	{
 		if (driver2.isPressed("y"))
 		{
-			vaccum.setPower(0.6);
+			vaccum.setPower(1.0);
 		}
 		else if (driver2.isPressed("x"))
 		{

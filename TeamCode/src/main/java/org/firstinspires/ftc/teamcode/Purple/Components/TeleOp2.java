@@ -1,10 +1,15 @@
-package org.firstinspires.ftc.teamcode.Purple;
+package org.firstinspires.ftc.teamcode.Purple.Components;
 
 import com.arcrobotics.ftclib.hardware.motors.Motor;
 import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+
+import org.firstinspires.ftc.teamcode.Purple.Constants;
+import org.firstinspires.ftc.teamcode.Purple.Controls;
+import org.firstinspires.ftc.teamcode.Purple.Names;
 
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.Motors.MotorConfig;
@@ -156,22 +161,56 @@ public class TeleOp2 extends PurpleOpMode
 
         DebugUtil.setTelemetry(telemetry);
 
+        // Ensure Pinpoint hardware has completed IMU calibration before restoring pose
         try
         {
-            prevPose = new Pose(
-                    Double.parseDouble(PurpleMemory.Instance.persist().get("PrevX", "0")),
-                    Double.parseDouble(PurpleMemory.Instance.persist().get("PrevY", "0")),
-                    Math.toRadians(Double.parseDouble(PurpleMemory.Instance.persist().get("PrevHeading", "0")))
-            );
-
-//			follower.setPose(new Pose(prevPose.x(), prevPose.y(), prevPose.heading()));
-            follower.setPose(new Pose(10, 120, Math.toRadians(180)));
-
+            GoBildaPinpointDriver pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "odo");
+            if (pinpoint != null)
+            {
+                long startTime = System.currentTimeMillis();
+                while (pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.CALIBRATING
+                        && (System.currentTimeMillis() - startTime) < 1500)
+                {
+                    try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+                    pinpoint.update();
+                }
+            }
         }
-        catch(Exception e)
+        catch (Exception ignored) {}
+
+        try
+        {
+            String xStr = PurpleMemory.Instance.persist().get("PrevX");
+            String yStr = PurpleMemory.Instance.persist().get("PrevY");
+            String headingStr = PurpleMemory.Instance.persist().get("PrevHeading");
+
+            if (xStr != null && yStr != null && headingStr != null)
+            {
+                double x = Double.parseDouble(xStr);
+                double y = Double.parseDouble(yStr);
+                double headingDeg = Double.parseDouble(headingStr);
+                if (!Double.isNaN(x) && !Double.isNaN(y) && !Double.isNaN(headingDeg))
+                {
+                    prevPose = new Pose(x, y, Math.toRadians(headingDeg));
+                }
+                else
+                {
+                    prevPose = new Pose(10, 120, Math.toRadians(180));
+                }
+            }
+            else
+            {
+                prevPose = new Pose(10, 120, Math.toRadians(180));
+            }
+            follower.setPose(prevPose);
+            follower.update();
+        }
+        catch (Exception e)
         {
             DebugUtil.logAdd(e.getMessage());
-            follower.setPose(new Pose(10, 120, Math.toRadians(180)));
+            prevPose = new Pose(10, 120, Math.toRadians(180));
+            follower.setPose(prevPose);
+            follower.update();
         }
 
         saveTimer.reset();
@@ -207,9 +246,37 @@ public class TeleOp2 extends PurpleOpMode
         DebugUtil.update();
     }
 
+    private void holdAndKillMomentum(double durationSec)
+    {
+        if (follower == null) return;
+        Pose current = follower.pose();
+        if (current == null || Double.isNaN(current.x()) || Double.isNaN(current.y()) || Double.isNaN(current.heading()))
+        {
+            return;
+        }
+
+        follower.hold(current);
+
+        ElapsedTime timer = new ElapsedTime();
+        while (timer.seconds() < durationSec && !Thread.currentThread().isInterrupted())
+        {
+            follower.update();
+            try
+            {
+                Thread.sleep(10);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+    }
+
     @Override
     public void destroy()
     {
+        holdAndKillMomentum(1.0);
         // Persist the current pose before shutting anything down.
         savePose();
 
