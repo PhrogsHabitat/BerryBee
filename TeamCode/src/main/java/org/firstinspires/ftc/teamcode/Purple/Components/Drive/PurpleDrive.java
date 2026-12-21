@@ -485,9 +485,14 @@ public class PurpleDrive
 
 	private void doSnap() { wasSnapArrived = !follower.isBusy(); }
 
-	private void addCandidateIfValid(List<TargetCandidate> list, double tx, double ty) {
+	private void addCandidateIfValid(List<TargetCandidate> list, double tx, double ty, double ta, double confidence) {
+		// Accept small distant targets (down to 0.01% image area)
+		if (ta > 0.0 && ta < 0.01) return;
+		// Minimum confidence for neural net detections (0.20 / 20%)
+		if (confidence > 0.0 && confidence < (confidence <= 1.0 ? 0.20 : 20.0)) return;
+
 		double dist = distanceToBall(ty);
-		if (dist <= 0.0) return;
+		if (dist < 2.0 || dist > 150.0) return;
 		double[] pos = getTargetFieldPosition(tx, ty);
 		if (pos == null) return;
 		if (isTargetInObstacle(pos[0], pos[1])) return;
@@ -495,11 +500,15 @@ public class PurpleDrive
 		for (TargetCandidate c : list) {
 			double dx = c.fieldPos[0] - pos[0];
 			double dy = c.fieldPos[1] - pos[1];
-			if (Math.hypot(dx, dy) < 3.0) {
+			if (Math.hypot(dx, dy) < 2.0) {
 				return;
 			}
 		}
 		list.add(new TargetCandidate(tx, ty, dist, pos));
+	}
+
+	private void addCandidateIfValid(List<TargetCandidate> list, double tx, double ty) {
+		addCandidateIfValid(list, tx, ty, 1.0, 1.0);
 	}
 
 	public List<TargetCandidate> updateTargetCandidates() {
@@ -513,7 +522,7 @@ public class PurpleDrive
 			List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
 			if (colorResults != null) {
 				for (LLResultTypes.ColorResult cr : colorResults) {
-					addCandidateIfValid(candidates, cr.getTargetXDegrees(), cr.getTargetYDegrees());
+					addCandidateIfValid(candidates, cr.getTargetXDegrees(), cr.getTargetYDegrees(), cr.getTargetArea(), 1.0);
 				}
 			}
 
@@ -521,14 +530,14 @@ public class PurpleDrive
 			List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
 			if (detectorResults != null) {
 				for (LLResultTypes.DetectorResult dr : detectorResults) {
-					addCandidateIfValid(candidates, dr.getTargetXDegrees(), dr.getTargetYDegrees());
+					addCandidateIfValid(candidates, dr.getTargetXDegrees(), dr.getTargetYDegrees(), dr.getTargetArea(), dr.getConfidence());
 				}
 			}
 
 			// Fallback: If no color/detector candidates found, check primary result (tx, ty)
 			if (candidates.isEmpty()) {
-				if (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() > 0.0) {
-					addCandidateIfValid(candidates, result.getTx(), result.getTy());
+				if (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= 0.01) {
+					addCandidateIfValid(candidates, result.getTx(), result.getTy(), result.getTa(), 1.0);
 				}
 			}
 
@@ -536,18 +545,20 @@ public class PurpleDrive
 				// Sort candidates by ground distance ascending (closest first)
 				candidates.sort((a, b) -> Double.compare(a.dist, b.dist));
 
-				// Track or update position of the second closest ball
 				if (candidates.size() >= 2) {
+					// 2+ valid targets in view: store candidate 1 as the secondary ball position
 					TargetCandidate secondary = candidates.get(1);
 					secondBallFieldPos = secondary.fieldPos;
 					secondBallTime = now;
 				} else if (secondBallFieldPos != null && candidates.get(0).fieldPos != null) {
-					// If only one target is in view, check if primary matches our remembered second ball
-					double dx = candidates.get(0).fieldPos[0] - secondBallFieldPos[0];
-					double dy = candidates.get(0).fieldPos[1] - secondBallFieldPos[1];
-					if (Math.hypot(dx, dy) < 8.0) {
-						// Primary target is the remembered second ball; clear memory as we are now chasing it
-						secondBallFieldPos = null;
+					// 1 valid target in view: only clear memory if the primary target is currently being intaked right at the remembered second ball position
+					TargetCandidate primary = candidates.get(0);
+					if (primary.dist <= INTAKE_DIST) {
+						double dx = primary.fieldPos[0] - secondBallFieldPos[0];
+						double dy = primary.fieldPos[1] - secondBallFieldPos[1];
+						if (Math.hypot(dx, dy) < 4.0) {
+							secondBallFieldPos = null;
+						}
 					}
 				}
 			}

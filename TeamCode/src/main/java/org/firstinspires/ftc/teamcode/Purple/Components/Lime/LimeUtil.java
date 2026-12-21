@@ -163,6 +163,31 @@ public final class LimeUtil
 	 *
 	 * @return Number of detected targets.
 	 */
+	public static final double MIN_TARGET_AREA = 0.01; // Minimum 0.01% image area (keeps distant targets)
+	public static final double MIN_DETECTOR_CONFIDENCE = 0.20; // Minimum 20% confidence for neural detector
+
+	public static boolean isColorResultValid(LLResultTypes.ColorResult cr)
+	{
+		return cr != null && cr.getTargetArea() >= MIN_TARGET_AREA;
+	}
+
+	public static boolean isDetectorResultValid(LLResultTypes.DetectorResult dr)
+	{
+		if (dr == null) return false;
+		if (dr.getTargetArea() < MIN_TARGET_AREA) return false;
+		double conf = dr.getConfidence();
+		if (conf <= 1.0)
+		{
+			return conf >= MIN_DETECTOR_CONFIDENCE;
+		}
+		return conf >= (MIN_DETECTOR_CONFIDENCE * 100.0);
+	}
+
+	/**
+	 * Gets total count of valid detected targets from Limelight (filtering out speckles/noise).
+	 *
+	 * @return Number of detected targets.
+	 */
 	public static int getTargetCount ()
 	{
 		LLResult result = getResult();
@@ -173,17 +198,23 @@ public final class LimeUtil
 
 		int count = 0;
 		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null && !colorResults.isEmpty())
+		if (colorResults != null)
 		{
-			count += colorResults.size();
+			for (LLResultTypes.ColorResult cr : colorResults)
+			{
+				if (isColorResultValid(cr)) count++;
+			}
 		}
 		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null && !detectorResults.isEmpty())
+		if (detectorResults != null)
 		{
-			count += detectorResults.size();
+			for (LLResultTypes.DetectorResult dr : detectorResults)
+			{
+				if (isDetectorResultValid(dr)) count++;
+			}
 		}
 
-		if (count == 0 && (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() > 0.0))
+		if (count == 0 && (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= MIN_TARGET_AREA))
 		{
 			count = 1;
 		}
@@ -194,7 +225,7 @@ public final class LimeUtil
 	/**
 	 * Gets whether a second target (second ball) is currently seen by Limelight.
 	 *
-	 * @return True when 2 or more targets are detected.
+	 * @return True when 2 or more valid targets are detected.
 	 */
 	public static boolean hasSecondTarget ()
 	{
@@ -213,17 +244,26 @@ public final class LimeUtil
 		{
 			return 0.0;
 		}
+
+		List<Double> validTx = new java.util.ArrayList<>();
 		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null && colorResults.size() >= 2)
+		if (colorResults != null)
 		{
-			return colorResults.get(1).getTargetXDegrees();
+			for (LLResultTypes.ColorResult cr : colorResults)
+			{
+				if (isColorResultValid(cr)) validTx.add(cr.getTargetXDegrees());
+			}
 		}
 		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null && detectorResults.size() >= 2)
+		if (detectorResults != null)
 		{
-			return detectorResults.get(1).getTargetXDegrees();
+			for (LLResultTypes.DetectorResult dr : detectorResults)
+			{
+				if (isDetectorResultValid(dr)) validTx.add(dr.getTargetXDegrees());
+			}
 		}
-		return 0.0;
+
+		return validTx.size() >= 2 ? validTx.get(1) : 0.0;
 	}
 
 	/**
@@ -238,17 +278,26 @@ public final class LimeUtil
 		{
 			return 0.0;
 		}
+
+		List<Double> validTy = new java.util.ArrayList<>();
 		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null && colorResults.size() >= 2)
+		if (colorResults != null)
 		{
-			return colorResults.get(1).getTargetYDegrees();
+			for (LLResultTypes.ColorResult cr : colorResults)
+			{
+				if (isColorResultValid(cr)) validTy.add(cr.getTargetYDegrees());
+			}
 		}
 		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null && detectorResults.size() >= 2)
+		if (detectorResults != null)
 		{
-			return detectorResults.get(1).getTargetYDegrees();
+			for (LLResultTypes.DetectorResult dr : detectorResults)
+			{
+				if (isDetectorResultValid(dr)) validTy.add(dr.getTargetYDegrees());
+			}
 		}
-		return 0.0;
+
+		return validTy.size() >= 2 ? validTy.get(1) : 0.0;
 	}
 
 	/**
