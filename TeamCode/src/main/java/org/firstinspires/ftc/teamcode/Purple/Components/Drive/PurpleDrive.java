@@ -86,16 +86,18 @@ public class PurpleDrive
 	public static double INTAKE_POWER = 0.6;
 
 	public static double MAX_POWER = 0.75;
-	public static double SEARCH_SPIN_POWER = -0.45;
+	public static double SEARCH_SPIN_POWER = 0.45;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double STABLE_TX_TOLERANCE = 5.0;
 	public static double MAX_TARGET_TX_VELOCITY = 25.0;
 	public static double STABLE_TIME_SEC = 0.10;
 	public static double REVERSE_TURN = -1.0;
 
-	public static double CAMERA_HEIGHT_IN = 8.75;
-	public static double TARGET_HEIGHT_IN = 1.8;
+	public static double CAMERA_HEIGHT_IN = 8.5;
+	public static double TARGET_HEIGHT_IN = 2.8;
 	public static double CAMERA_PITCH_DEG = 35.0;
+	public static double CAMERA_FORWARD_OFFSET_IN = 0.0;
+	public static double CAMERA_LATERAL_OFFSET_IN = 0.0;
 	public static boolean AUTO_INTAKE = true;
 	public static int PIPELINE_INDEX = 1;
 
@@ -105,7 +107,10 @@ public class PurpleDrive
 	public static double AVOID_TANGENT_BIAS = 0.2;
 	public static double AVOID_TANGENT_INFER_THRESHOLD = 0.05;
 	public static double ROBOT_RADIUS = 9.0;
-	public static double POLLEN_OBSTACLE_MARGIN = 0.5;
+	public static double POLLEN_OBSTACLE_MARGIN = 4.0;
+	public static double INTAKE_PUSH_DURATION_SEC = 0.8;
+	public static double CHASE_ATTEMPT_TIMEOUT_SEC = 3.5;
+	public static double CHASE_TIMEOUT_COOLDOWN_SEC = 2.5;
 
 	public static List<Obstacle> obstacles = new ArrayList<>(List.of(
 			new Obstacle(46.5, 72, 10, 45),
@@ -136,7 +141,14 @@ public class PurpleDrive
 	}
 
 	public static boolean isTargetInObstacle(double px, double py, double margin) {
-		if (!AVOID_OBSTACLES || obstacles == null || obstacles.isEmpty()) {
+		if (!AVOID_OBSTACLES) {
+			return false;
+		}
+		// Field boundary check (144" x 144" FTC field)
+		if (px <= margin || px >= (144.0 - margin) || py <= margin || py >= (144.0 - margin)) {
+			return true;
+		}
+		if (obstacles == null || obstacles.isEmpty()) {
 			return false;
 		}
 		for (Obstacle obs : obstacles) {
@@ -150,11 +162,28 @@ public class PurpleDrive
 	public double[] getTargetFieldPosition(double tx, double ty) {
 		Pose p = follower.pose();
 		if (p == null) return null;
-		double dist = distanceToBall(ty);
+
+		double dH = CAMERA_HEIGHT_IN - TARGET_HEIGHT_IN;
+		double pitchRad = Math.toRadians(CAMERA_PITCH_DEG - ty);
+		if (Math.tan(pitchRad) <= 0.0) return null;
+
+		// Forward distance along camera optical axis on floor plane
+		double xFwd = dH / Math.tan(pitchRad);
+		// Lateral distance (positive left, negative right) accounting for 3D camera pitch angle
+		double yLat = - (xFwd * Math.tan(Math.toRadians(tx))) / Math.cos(pitchRad);
+
+		// Robot-relative coordinates (accounting for physical camera mounting offsets)
+		double xRobot = xFwd + CAMERA_FORWARD_OFFSET_IN;
+		double yRobot = yLat + CAMERA_LATERAL_OFFSET_IN;
+
 		double heading = p.heading();
-		double targetAngle = heading - Math.toRadians(tx);
-		double targetX = p.x() + dist * Math.cos(targetAngle);
-		double targetY = p.y() + dist * Math.sin(targetAngle);
+		double cosH = Math.cos(heading);
+		double sinH = Math.sin(heading);
+
+		// Transform from robot-relative to field-relative coordinates
+		double targetX = p.x() + xRobot * cosH - yRobot * sinH;
+		double targetY = p.y() + xRobot * sinH + yRobot * cosH;
+
 		return new double[]{ targetX, targetY };
 	}
 
@@ -188,6 +217,10 @@ public class PurpleDrive
 	private double[] secondBallFieldPos = null;
 	private double secondBallTime = -10.0;
 	private double lastSearchSpinDir = 1.0;
+
+	private double chaseStartTime = -10.0;
+	private double lastTimeoutTime = -10.0;
+	private double[] timedOutTargetPos = null;
 
 	private static class TargetCandidate {
 		final double tx;
@@ -347,10 +380,11 @@ public class PurpleDrive
 		lastSeenTime = -10.0; lastUpdateTime = 0.0; lastTx = 0.0; lastDist = 0.0;
 		txVelocity = 0.0; distVelocity = 0.0; lastTurn = 0.0; lastForward = 0.0;
 		targetIsStable = false; alignedStartTime = -1.0;
+		chaseStartTime = -10.0; lastTimeoutTime = -10.0; timedOutTargetPos = null;
 		if (runtime.seconds() - secondBallTime > 10.0) {
 			secondBallFieldPos = null; secondBallTime = -10.0;
 		}
-		lastSearchSpinDir = 1.0;
+		lastSearchSpinDir = SEARCH_SPIN_POWER < 0.0 ? -1.0 : 1.0;
 		mode = Mode.CHASE;
 	}
 
@@ -439,8 +473,6 @@ public class PurpleDrive
 
 		if (vaccum != null) vaccum.update();
 
-		updateTargetCandidates();
-
 		switch (mode) {
 			case MANUAL:   doManual();   break;
 			case FALLBACK: doFallback(); break;
@@ -486,21 +518,32 @@ public class PurpleDrive
 	private void doSnap() { wasSnapArrived = !follower.isBusy(); }
 
 	private void addCandidateIfValid(List<TargetCandidate> list, double tx, double ty, double ta, double confidence) {
-		// Accept small distant targets (down to 0.01% image area)
-		if (ta > 0.0 && ta < 0.01) return;
 		// Minimum confidence for neural net detections (0.20 / 20%)
 		if (confidence > 0.0 && confidence < (confidence <= 1.0 ? 0.20 : 20.0)) return;
 
-		double dist = distanceToBall(ty);
+		double dist = distanceToBall(tx, ty);
 		if (dist < 2.0 || dist > 150.0) return;
 		double[] pos = getTargetFieldPosition(tx, ty);
 		if (pos == null) return;
+
 		if (isTargetInObstacle(pos[0], pos[1])) return;
 
+		// Ignore candidate if it is near a recently timed-out unreachable target position
+		double now = runtime.seconds();
+		if (timedOutTargetPos != null) {
+			if (now - lastTimeoutTime < CHASE_TIMEOUT_COOLDOWN_SEC) {
+				double dx = pos[0] - timedOutTargetPos[0];
+				double dy = pos[1] - timedOutTargetPos[1];
+				if (Math.hypot(dx, dy) < 12.0) {
+					return;
+				}
+			} else {
+				timedOutTargetPos = null;
+			}
+		}
+
 		for (TargetCandidate c : list) {
-			double dx = c.fieldPos[0] - pos[0];
-			double dy = c.fieldPos[1] - pos[1];
-			if (Math.hypot(dx, dy) < 2.0) {
+			if (Math.abs(c.tx - tx) < 1.5 && Math.abs(c.ty - ty) < 1.5) {
 				return;
 			}
 		}
@@ -536,30 +579,20 @@ public class PurpleDrive
 
 			// Fallback: If no color/detector candidates found, check primary result (tx, ty)
 			if (candidates.isEmpty()) {
-				if (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= 0.01) {
+				if (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= 0.001) {
 					addCandidateIfValid(candidates, result.getTx(), result.getTy(), result.getTa(), 1.0);
 				}
 			}
 
 			if (!candidates.isEmpty()) {
-				// Sort candidates by ground distance ascending (closest first)
+				// Closest ball is always primary. Remember the second-closest
+				// ball's field position for search mode; keep that memory when
+				// only one ball remains visible.
 				candidates.sort((a, b) -> Double.compare(a.dist, b.dist));
 
 				if (candidates.size() >= 2) {
-					// 2+ valid targets in view: store candidate 1 as the secondary ball position
-					TargetCandidate secondary = candidates.get(1);
-					secondBallFieldPos = secondary.fieldPos;
+					secondBallFieldPos = candidates.get(1).fieldPos.clone();
 					secondBallTime = now;
-				} else if (secondBallFieldPos != null && candidates.get(0).fieldPos != null) {
-					// 1 valid target in view: only clear memory if the primary target is currently being intaked right at the remembered second ball position
-					TargetCandidate primary = candidates.get(0);
-					if (primary.dist <= INTAKE_DIST) {
-						double dx = primary.fieldPos[0] - secondBallFieldPos[0];
-						double dy = primary.fieldPos[1] - secondBallFieldPos[1];
-						if (Math.hypot(dx, dy) < 4.0) {
-							secondBallFieldPos = null;
-						}
-					}
 				}
 			}
 		}
@@ -578,28 +611,40 @@ public class PurpleDrive
 		double selectedTx = 0.0;
 		double selectedTy = 0.0;
 		boolean targetFound = false;
+		TargetCandidate primary = null;
 
 		if (!candidates.isEmpty()) {
-			TargetCandidate primary = candidates.get(0);
+			// Always chase the closest detected ball. The second-closest ball
+			// is memory for search mode only, not an alternate chase target.
+			primary = candidates.get(0);
 			selectedTx = primary.tx;
 			selectedTy = primary.ty;
 			targetFound = true;
 		}
 
-		// If Limelight detected targets but all were inside obstacles or invalid, stop seeking
-		if (!targetFound) {
-			lastSeenTime = -10.0;
-			lastForward = 0.0;
-			lastTurn = 0.0;
-			txVelocity = 0.0;
-			distVelocity = 0.0;
-			targetIsStable = false;
-			alignedStartTime = -1.0;
+		// Handle chase attempt timeout for unreachable targets
+		if (targetFound) {
+			if (chaseStartTime < 0.0) {
+				chaseStartTime = now;
+			} else if (now - chaseStartTime > CHASE_ATTEMPT_TIMEOUT_SEC) {
+				// Attempt timeout triggered: target is unreachable
+				if (primary != null && primary.fieldPos != null) {
+					timedOutTargetPos = primary.fieldPos.clone();
+					lastTimeoutTime = now;
+				}
+				targetFound = false;
+				chaseStartTime = -10.0;
+				lastSeenTime = -10.0;
+				targetIsStable = false;
+				alignedStartTime = -1.0;
+			}
+		} else {
+			chaseStartTime = -10.0;
 		}
 
 		if (targetFound) {
 			lastSeenTime = now;
-			double rawDist = distanceToBall(selectedTy);
+			double rawDist = distanceToBall(selectedTx, selectedTy);
 			double dt = lastUpdateTime > 0.0 ? Math.max(0.01, now - lastUpdateTime) : 0.02;
 			double alpha = 0.35;
 			double txF = lastUpdateTime > 0.0 ? (alpha * selectedTx + (1.0 - alpha) * lastTx) : selectedTx;
@@ -656,57 +701,56 @@ public class PurpleDrive
 			drive(forward, 0.0, turn);
 
 		} else {
-			double lostFor = now - lastSeenTime;
-			if (lostFor <= 1.5) {
-				double decay = Math.max(0.0, 1.0 - (lostFor / 1.5));
-				double pTurn = clip(lastTurn + (txVelocity * 0.005 * REVERSE_TURN));
+			double lostFor = lastSeenTime > 0.0 ? (now - lastSeenTime) : 999.0;
+			boolean closeRangePush = (lastDist <= INTAKE_DIST) && (lostFor <= INTAKE_PUSH_DURATION_SEC);
+			boolean predictiveCoast = (!closeRangePush) && (lostFor <= 1.0);
 
-				// If the pollen shoots towards us, distVelocity becomes negative.
-				// We clamp it to 0.0 so it doesn't subtract from our forward power and reverse the robot.
+			if (closeRangePush) {
+				// Target went out of camera view while close in front of the robot.
+				// Continue driving forward and running intake to finish intaking the pollen.
+				double pFwd = clip(Math.max(lastForward, INTAKE_POWER));
+				double pTurn = clip(lastTurn * 0.5);
+				drive(pFwd, 0.0, pTurn);
+				if (AUTO_INTAKE) {
+					vaccum.setPower(1.0);
+				}
+			} else if (predictiveCoast) {
+				double decay = Math.max(0.0, 1.0 - (lostFor / 1.0));
+				double pTurn = clip(lastTurn + (txVelocity * 0.005 * REVERSE_TURN));
 				double safeDistVel = Math.max(0.0, distVelocity);
 				double pFwd = clip(Math.max(0.0, lastForward) + (safeDistVel * DRIVE_PRED_GAIN));
-
-				// If we lost it while very close, keep pushing forward to intake
-				if (lastDist <= INTAKE_DIST) {
-					pFwd = clip(Math.max(pFwd, INTAKE_POWER));
-				}
-
 				drive(pFwd * decay, 0.0, pTurn * decay);
+				if (AUTO_INTAKE) {
+					vaccum.setPower(0.0);
+				}
 			} else {
 				targetIsStable = false;
 				alignedStartTime = -1.0;
 
-				double spinPower = SEARCH_SPIN_POWER;
-
+				// If we remember a second ball, pick the initial search spin direction
+				// toward where it was last seen, then consume the memory so we proceed with
+				// smooth searching in that direction without oscillating back and forth.
 				if (secondBallFieldPos != null) {
-					if (now - secondBallTime > 10.0) {
-						secondBallFieldPos = null;
-					} else {
+					if (now - secondBallTime <= 10.0 && !isTargetInObstacle(secondBallFieldPos[0], secondBallFieldPos[1])) {
 						Pose currentPose = follower.pose();
 						if (currentPose != null) {
 							double dx = secondBallFieldPos[0] - currentPose.x();
 							double dy = secondBallFieldPos[1] - currentPose.y();
-							if (Math.hypot(dx, dy) < ROBOT_RADIUS) {
-								// Reached remembered position without seeing a ball; clear memory
-								secondBallFieldPos = null;
-							} else {
-								double angleToBall = Math.atan2(dy, dx);
-								double angleError = MathUtil.normalizeAngle(angleToBall - currentPose.heading());
-								if (angleError < 0) {
-									spinPower = -SEARCH_SPIN_POWER;
-								} else {
-									spinPower = SEARCH_SPIN_POWER;
+							double angleToBall = Math.atan2(dy, dx);
+							double angleError = MathUtil.normalizeAngle(angleToBall - currentPose.heading());
+
+							if (Math.abs(angleError) > Math.toRadians(3.0)) {
+								double dir = Math.signum(angleError);
+								if (dir != 0.0) {
+									lastSearchSpinDir = dir;
 								}
-								lastSearchSpinDir = Math.signum(spinPower);
 							}
-						} else {
-							spinPower = SEARCH_SPIN_POWER * lastSearchSpinDir;
 						}
 					}
-				} else {
-					spinPower = SEARCH_SPIN_POWER * lastSearchSpinDir;
+					secondBallFieldPos = null;
 				}
 
+				double spinPower = Math.abs(SEARCH_SPIN_POWER) * lastSearchSpinDir;
 				drive(0.0, 0.0, spinPower);
 				if (AUTO_INTAKE) vaccum.setPower(0.0);
 			}
@@ -860,9 +904,20 @@ public class PurpleDrive
 	private double clip(double v) { return Math.max(-MAX_POWER, Math.min(MAX_POWER, v)); }
 
 	public double distanceToBall(double ty) {
+		return distanceToBall(0.0, ty);
+	}
+
+	public double distanceToBall(double tx, double ty) {
 		double dH = CAMERA_HEIGHT_IN - TARGET_HEIGHT_IN;
-		double ang = Math.toRadians(CAMERA_PITCH_DEG - ty);
-		if (Math.tan(ang) <= 0.0) return 0.0;
-		return dH / Math.tan(ang);
+		double pitchRad = Math.toRadians(CAMERA_PITCH_DEG - ty);
+		if (Math.tan(pitchRad) <= 0.0) return 0.0;
+
+		double xFwd = dH / Math.tan(pitchRad);
+		double yLat = - (xFwd * Math.tan(Math.toRadians(tx))) / Math.cos(pitchRad);
+
+		double xRobot = xFwd + CAMERA_FORWARD_OFFSET_IN;
+		double yRobot = yLat + CAMERA_LATERAL_OFFSET_IN;
+
+		return Math.hypot(xRobot, yRobot);
 	}
 }

@@ -108,8 +108,8 @@ public class TeleOp extends PurpleOpMode
 		updateExplosher();
 
 		updateTelemetry();
+		DebugUtil.flush();
 		updatePanelsTelemetry();
-		DebugUtil.update();
 	}
 
 	@Override

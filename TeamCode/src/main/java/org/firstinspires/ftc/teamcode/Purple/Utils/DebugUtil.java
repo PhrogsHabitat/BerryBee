@@ -41,9 +41,9 @@ public class DebugUtil
 	}
 
 	/**
-	 * Updates the telemetry with all log messages and clears the log.
+	 * Flushes accumulated log messages to telemetry without calling telemetry.update().
 	 */
-	public static void update ()
+	public static void flush ()
 	{
 		if (telemetry != null)
 		{
@@ -51,8 +51,19 @@ public class DebugUtil
 			{
 				telemetry.addLine(msg);
 			}
-			telemetry.update();
 			logs.clear();
+		}
+	}
+
+	/**
+	 * Updates the telemetry with all log messages, calls telemetry.update(), and clears the log.
+	 */
+	public static void update ()
+	{
+		flush();
+		if (telemetry != null)
+		{
+			telemetry.update();
 		}
 	}
 }

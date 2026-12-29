@@ -158,29 +158,76 @@ public final class LimeUtil
 		return result != null && result.isValid();
 	}
 
-	/**
-	 * Gets total count of detected targets from Limelight (checking color and detector pipeline results).
-	 *
-	 * @return Number of detected targets.
-	 */
-	public static final double MIN_TARGET_AREA = 0.01; // Minimum 0.01% image area (keeps distant targets)
+	public static class TargetAngle {
+		public final double tx;
+		public final double ty;
+		public final double ta;
+		public TargetAngle(double tx, double ty, double ta) {
+			this.tx = tx;
+			this.ty = ty;
+			this.ta = ta;
+		}
+	}
+
+	public static final double MIN_TARGET_AREA = 0.001; // Minimum 0.001% image area (keeps distant targets)
 	public static final double MIN_DETECTOR_CONFIDENCE = 0.20; // Minimum 20% confidence for neural detector
 
 	public static boolean isColorResultValid(LLResultTypes.ColorResult cr)
 	{
-		return cr != null && cr.getTargetArea() >= MIN_TARGET_AREA;
+		return cr != null && (cr.getTargetArea() <= 0.0 || cr.getTargetArea() >= MIN_TARGET_AREA);
 	}
 
 	public static boolean isDetectorResultValid(LLResultTypes.DetectorResult dr)
 	{
 		if (dr == null) return false;
-		if (dr.getTargetArea() < MIN_TARGET_AREA) return false;
+		if (dr.getTargetArea() > 0.0 && dr.getTargetArea() < MIN_TARGET_AREA) return false;
 		double conf = dr.getConfidence();
 		if (conf <= 1.0)
 		{
 			return conf >= MIN_DETECTOR_CONFIDENCE;
 		}
 		return conf >= (MIN_DETECTOR_CONFIDENCE * 100.0);
+	}
+
+	public static List<TargetAngle> getValidTargetAngles() {
+		LLResult result = getResult();
+		List<TargetAngle> list = new java.util.ArrayList<>();
+		if (result == null || !result.isValid()) {
+			return list;
+		}
+
+		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
+		if (colorResults != null) {
+			for (LLResultTypes.ColorResult cr : colorResults) {
+				if (isColorResultValid(cr)) {
+					addDeduplicatedAngle(list, cr.getTargetXDegrees(), cr.getTargetYDegrees(), cr.getTargetArea());
+				}
+			}
+		}
+
+		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
+		if (detectorResults != null) {
+			for (LLResultTypes.DetectorResult dr : detectorResults) {
+				if (isDetectorResultValid(dr)) {
+					addDeduplicatedAngle(list, dr.getTargetXDegrees(), dr.getTargetYDegrees(), dr.getTargetArea());
+				}
+			}
+		}
+
+		if (list.isEmpty() && (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= MIN_TARGET_AREA)) {
+			list.add(new TargetAngle(result.getTx(), result.getTy(), result.getTa()));
+		}
+
+		return list;
+	}
+
+	private static void addDeduplicatedAngle(List<TargetAngle> list, double tx, double ty, double ta) {
+		for (TargetAngle a : list) {
+			if (Math.abs(a.tx - tx) < 1.5 && Math.abs(a.ty - ty) < 1.5) {
+				return;
+			}
+		}
+		list.add(new TargetAngle(tx, ty, ta));
 	}
 
 	/**
@@ -190,36 +237,7 @@ public final class LimeUtil
 	 */
 	public static int getTargetCount ()
 	{
-		LLResult result = getResult();
-		if (result == null || !result.isValid())
-		{
-			return 0;
-		}
-
-		int count = 0;
-		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null)
-		{
-			for (LLResultTypes.ColorResult cr : colorResults)
-			{
-				if (isColorResultValid(cr)) count++;
-			}
-		}
-		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null)
-		{
-			for (LLResultTypes.DetectorResult dr : detectorResults)
-			{
-				if (isDetectorResultValid(dr)) count++;
-			}
-		}
-
-		if (count == 0 && (result.getTx() != 0.0 || result.getTy() != 0.0 || result.getTa() >= MIN_TARGET_AREA))
-		{
-			count = 1;
-		}
-
-		return count;
+		return getValidTargetAngles().size();
 	}
 
 	/**
@@ -229,7 +247,7 @@ public final class LimeUtil
 	 */
 	public static boolean hasSecondTarget ()
 	{
-		return getTargetCount() >= 2;
+		return getValidTargetAngles().size() >= 2;
 	}
 
 	/**
@@ -239,31 +257,8 @@ public final class LimeUtil
 	 */
 	public static double getSecondTx ()
 	{
-		LLResult result = getResult();
-		if (result == null || !result.isValid())
-		{
-			return 0.0;
-		}
-
-		List<Double> validTx = new java.util.ArrayList<>();
-		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null)
-		{
-			for (LLResultTypes.ColorResult cr : colorResults)
-			{
-				if (isColorResultValid(cr)) validTx.add(cr.getTargetXDegrees());
-			}
-		}
-		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null)
-		{
-			for (LLResultTypes.DetectorResult dr : detectorResults)
-			{
-				if (isDetectorResultValid(dr)) validTx.add(dr.getTargetXDegrees());
-			}
-		}
-
-		return validTx.size() >= 2 ? validTx.get(1) : 0.0;
+		List<TargetAngle> targets = getValidTargetAngles();
+		return targets.size() >= 2 ? targets.get(1).tx : 0.0;
 	}
 
 	/**
@@ -273,31 +268,8 @@ public final class LimeUtil
 	 */
 	public static double getSecondTy ()
 	{
-		LLResult result = getResult();
-		if (result == null || !result.isValid())
-		{
-			return 0.0;
-		}
-
-		List<Double> validTy = new java.util.ArrayList<>();
-		List<LLResultTypes.ColorResult> colorResults = result.getColorResults();
-		if (colorResults != null)
-		{
-			for (LLResultTypes.ColorResult cr : colorResults)
-			{
-				if (isColorResultValid(cr)) validTy.add(cr.getTargetYDegrees());
-			}
-		}
-		List<LLResultTypes.DetectorResult> detectorResults = result.getDetectorResults();
-		if (detectorResults != null)
-		{
-			for (LLResultTypes.DetectorResult dr : detectorResults)
-			{
-				if (isDetectorResultValid(dr)) validTy.add(dr.getTargetYDegrees());
-			}
-		}
-
-		return validTy.size() >= 2 ? validTy.get(1) : 0.0;
+		List<TargetAngle> targets = getValidTargetAngles();
+		return targets.size() >= 2 ? targets.get(1).ty : 0.0;
 	}
 
 	/**
