@@ -276,8 +276,8 @@ public class BasicAuto extends PurpleOpMode {
 
     public void exploToggle(boolean on)
     {
-        int motor1 = on ? 3100 : 0;
-        int motor2 = on ? 3100 : 0;
+        int motor1 = on ? Explosher.TARGET_RPM : 0;
+        int motor2 = on ? Explosher.TARGET_RPM : 0;
 
         explosher.setRPM(1, motor1);
         explosher.setRPM(2, motor2);

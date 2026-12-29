@@ -115,15 +115,16 @@ public class AutoAuto extends PurpleOpMode {
 
     public void spotPathOnComplete()
     {
+
+    }
+
+    public void path2OnStart()
+    {
         shouldExplode = false;
         shouldFlick = false;
 
         setChaseMode(true);
         chaseTimer.reset();
-    }
-
-    public void path2OnStart() {
-        // TODO: Add actions to run when this path starts.
     }
 
     public void path2OnComplete() {
@@ -246,8 +247,8 @@ public class AutoAuto extends PurpleOpMode {
     }
 
     public void exploToggle(boolean on) {
-        int motor1 = on ? 2900 : 0;
-        int motor2 = on ? 2900 : 0;
+        int motor1 = on ? Explosher.TARGET_RPM : 0;
+        int motor2 = on ? Explosher.TARGET_RPM : 0;
         explosher.setRPM(1, motor1);
         explosher.setRPM(2, motor2);
     }

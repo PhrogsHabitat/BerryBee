@@ -33,7 +33,8 @@ public class PollenChaseTest extends PurpleOpMode
 	private int tuneParamIndex = 0;
 	private static final String[] TUNE_PARAM_NAMES = {
 			"TURN_KP", "DRIVE_KP", "DRIVE_PRED_GAIN", "TX_TOLERANCE", "STOP_DIST_IN",
-			"MAX_POWER", "SEARCH_SPIN_POWER", "TX_ALIGN_THRESHOLD", "STABLE_TX_TOLERANCE", "MAX_TARGET_TX_VEL", "STABLE_TIME_SEC", "REVERSE_TURN", "CAMERA_PITCH_DEG"
+			"MAX_POWER", "SEARCH_SPIN_POWER", "TX_ALIGN_THRESHOLD", "STABLE_TX_TOLERANCE", "MAX_TARGET_TX_VEL", "STABLE_TIME_SEC", "REVERSE_TURN", "CAMERA_PITCH_DEG",
+			"CAM_FWD_OFF_IN", "CAM_LAT_OFF_IN", "POLLEN_OBS_MARGIN", "INTAKE_PUSH_DUR", "ATTEMPT_TIMEOUT", "TIMEOUT_COOLDOWN"
 	};
 	private double stepSize = 0.005;
 	private final double[] STEP_SIZES = { 0.001, 0.005, 0.01, 0.05, 0.1, 1.0 };
@@ -110,8 +111,8 @@ public class PollenChaseTest extends PurpleOpMode
 		updateVaccum();
 		updateLime();
 		updateTelemetry();
+		DebugUtil.flush();
 		updatePanelsTelemetry();
-		DebugUtil.update();
 	}
 
 	@Override
@@ -223,6 +224,12 @@ public class PollenChaseTest extends PurpleOpMode
 				case 10: PurpleDrive.STABLE_TIME_SEC = Math.max(0.0, PurpleDrive.STABLE_TIME_SEC + change * 0.05); break;
 				case 11: PurpleDrive.REVERSE_TURN = (PurpleDrive.REVERSE_TURN > 0.0) ? -1.0 : 1.0; break;
 				case 12: PurpleDrive.CAMERA_PITCH_DEG = MathUtil.clamp(PurpleDrive.CAMERA_PITCH_DEG + change, -45.0, 85.0); break;
+				case 13: PurpleDrive.CAMERA_FORWARD_OFFSET_IN += change; break;
+				case 14: PurpleDrive.CAMERA_LATERAL_OFFSET_IN += change; break;
+				case 15: PurpleDrive.POLLEN_OBSTACLE_MARGIN = Math.max(0.0, PurpleDrive.POLLEN_OBSTACLE_MARGIN + change); break;
+				case 16: PurpleDrive.INTAKE_PUSH_DURATION_SEC = Math.max(0.1, PurpleDrive.INTAKE_PUSH_DURATION_SEC + change * 0.1); break;
+				case 17: PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = Math.max(0.5, PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC + change * 0.5); break;
+				case 18: PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = Math.max(0.5, PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC + change * 0.5); break;
 			}
 		}
 
@@ -240,7 +247,13 @@ public class PollenChaseTest extends PurpleOpMode
 			PurpleDrive.MAX_TARGET_TX_VELOCITY = 20.0;
 			PurpleDrive.STABLE_TIME_SEC = 0.10;
 			PurpleDrive.REVERSE_TURN = -1.0;
-			PurpleDrive.CAMERA_PITCH_DEG = 45.0;
+			PurpleDrive.CAMERA_PITCH_DEG = 35.0;
+			PurpleDrive.CAMERA_FORWARD_OFFSET_IN = 0.0;
+			PurpleDrive.CAMERA_LATERAL_OFFSET_IN = 0.0;
+			PurpleDrive.POLLEN_OBSTACLE_MARGIN = 4.0;
+			PurpleDrive.INTAKE_PUSH_DURATION_SEC = 0.8;
+			PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = 3.5;
+			PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = 2.5;
 		}
 	}
 
@@ -267,13 +280,13 @@ public class PollenChaseTest extends PurpleOpMode
 		boolean hasSecondBall = LimeUtil.hasSecondTarget();
 		double tx = LimeUtil.getTx();
 		double ty = LimeUtil.getTy();
-		double dist = drive.distanceToBall(ty);
+		double dist = drive.distanceToBall(tx, ty);
 		double[] targetPos = drive.getTargetFieldPosition(tx, ty);
 		boolean targetInObstacle = targetPos != null && PurpleDrive.isTargetInObstacle(targetPos[0], targetPos[1]);
 
 		double secondTx = LimeUtil.getSecondTx();
 		double secondTy = LimeUtil.getSecondTy();
-		double secondDist = hasSecondBall ? drive.distanceToBall(secondTy) : 0.0;
+		double secondDist = hasSecondBall ? drive.distanceToBall(secondTx, secondTy) : 0.0;
 
 		boolean hasSecondBallMemory = drive.hasSecondBallMemory();
 		double[] secondBallPos = drive.secondBallFieldPos();
@@ -296,7 +309,7 @@ public class PollenChaseTest extends PurpleOpMode
 		DebugUtil.logAdd(String.format(Locale.US, "TURN_KP: %.4f | DRIVE_KP: %.4f | PRED_GAIN: %.4f", PurpleDrive.TURN_KP, PurpleDrive.DRIVE_KP, PurpleDrive.DRIVE_PRED_GAIN));
 		DebugUtil.logAdd(String.format(Locale.US, "STABLE_TOL: %.1f deg | MAX_VEL: %.1f deg/s | TIME: %.2fs", PurpleDrive.STABLE_TX_TOLERANCE, PurpleDrive.MAX_TARGET_TX_VELOCITY, PurpleDrive.STABLE_TIME_SEC));
 		DebugUtil.logAdd(String.format(Locale.US, "MAX_POWER: %.2f | SEARCH_SPIN: %.2f", PurpleDrive.MAX_POWER, PurpleDrive.SEARCH_SPIN_POWER));
-		DebugUtil.logAdd(String.format(Locale.US, "ALIGN_THRESH: %.1f deg | PITCH_DEG: %.1f deg", PurpleDrive.TX_ALIGN_THRESHOLD, PurpleDrive.CAMERA_PITCH_DEG));
+		DebugUtil.logAdd(String.format(Locale.US, "ALIGN_THRESH: %.1f deg | PITCH_DEG: %.1f deg | CAM OFFSETS (FWD/LAT): %.1f/%.1f in", PurpleDrive.TX_ALIGN_THRESHOLD, PurpleDrive.CAMERA_PITCH_DEG, PurpleDrive.CAMERA_FORWARD_OFFSET_IN, PurpleDrive.CAMERA_LATERAL_OFFSET_IN));
 	}
 
 	private void updatePanelsTelemetry()

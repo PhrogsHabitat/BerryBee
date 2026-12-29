@@ -242,8 +242,8 @@ public class TeleOp2 extends PurpleOpMode
         updateExplosher();
 
         updateTelemetry();
+        DebugUtil.flush();
         updatePanelsTelemetry();
-        DebugUtil.update();
     }
 
     private void holdAndKillMomentum(double durationSec)
