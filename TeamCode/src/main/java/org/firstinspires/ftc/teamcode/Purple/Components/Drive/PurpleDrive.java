@@ -104,8 +104,8 @@ public class PurpleDrive
 	public static boolean AVOID_OBSTACLES = true;
 	public static double AVOID_SAFETY_MARGIN = 4.0;
 	public static double AVOID_GAIN = 5.0;
-	public static double AVOID_TANGENT_BIAS = 0.2;
-	public static double AVOID_TANGENT_INFER_THRESHOLD = 0.05;
+	public static double AVOID_TANGENT_BIAS = 0.5;
+	public static double AVOID_TANGENT_INFER_THRESHOLD = 1.0;
 	public static double ROBOT_RADIUS = 9.0;
 	public static double POLLEN_OBSTACLE_MARGIN = 4.0;
 	public static double INTAKE_PUSH_DURATION_SEC = 0.8;

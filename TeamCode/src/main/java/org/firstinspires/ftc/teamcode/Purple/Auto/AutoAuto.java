@@ -24,7 +24,7 @@ public class AutoAuto extends PurpleOpMode {
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
-    private static final long SAVE_INTERVAL_MS = 150;
+    private static final long SAVE_INTERVAL_MS = 50;
 
     private final ElapsedTime chaseTimer = new ElapsedTime();
     private static final double CHASE_MAX_SEC = 5.0;
@@ -57,7 +57,7 @@ public class AutoAuto extends PurpleOpMode {
 
         drive.setDistGate(121.5);
         drive.setPose(startPose);
-        PurpleDrive.setAvoidance(false); // Temporary
+        PurpleDrive.setAvoidance(false); // Temporary so it can shoot preload without getting pushed away
         PurpleDrive.startLime(hardwareMap, Constants.BLUE_NECTOR);
 
         explosher = new Explosher(hardwareMap);
