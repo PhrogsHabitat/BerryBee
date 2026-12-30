@@ -34,9 +34,13 @@ public class AutoAuto extends PurpleOpMode {
     public boolean shouldSuck = false;
 
     // Every pose declared by the Pedro export is emitted below, including start.
-    private final Pose poseStartPose = new Pose(56, 10, Math.toRadians(270));
-    private final Pose posePollenShoot = new Pose(37, 19, Math.toRadians(230));
-    private final Pose posePollenShoot2 = new Pose(37.01, 19, Math.toRadians(320));
+//    private final Pose poseStartPose = new Pose(56, 10, Math.toRadians(270));
+//    private final Pose posePollenShoot = new Pose(37, 19, Math.toRadians(230));
+
+    private final Pose poseStartPose = new Pose(56, 8.5, Math.toRadians(270));
+    private final Pose posePollenShoot = new Pose(62.5, 8.5, Math.toRadians(270));
+
+    private final Pose posePollenShoot2 = new Pose(62.5, 8.5, Math.toRadians(80));
     private final Pose poseNectorPose1 = new Pose(10, 86, Math.toRadians(90));
     private final Pose poseNectorPose2 = new Pose(10, 95, Math.toRadians(90));
     private final Pose poseNectorShoot = new Pose(39, 125, Math.toRadians(128));
@@ -50,7 +54,10 @@ public class AutoAuto extends PurpleOpMode {
     public void create() {
         vaccum = new Vaccum(hardwareMap);
         drive = new PurpleDrive(hardwareMap, vaccum);
+
+        drive.setDistGate(121.5);
         drive.setPose(startPose);
+        PurpleDrive.setAvoidance(false); // Temporary
         PurpleDrive.startLime(hardwareMap, Constants.BLUE_NECTOR);
 
         explosher = new Explosher(hardwareMap);
@@ -69,7 +76,7 @@ public class AutoAuto extends PurpleOpMode {
                 .onStart(() -> spotPathOnStart())
                 .onComplete(() -> spotPathOnComplete());
 
-        PurplePath path2 = new PurplePath.Line("nectorPose1", poseNectorPose1, 3)
+        PurplePath path2 = new PurplePath.Line("nectorPose1", poseNectorPose1, 1)
                 .onStart(() -> path2OnStart())
                 .onComplete(() -> path2OnComplete());
 
@@ -123,7 +130,9 @@ public class AutoAuto extends PurpleOpMode {
         shouldExplode = false;
         shouldFlick = false;
 
-        setChaseMode(true);
+        PurpleDrive.setAvoidance(true);
+
+        setChaseMode(true, 72.0);
         chaseTimer.reset();
     }
 
@@ -156,7 +165,7 @@ public class AutoAuto extends PurpleOpMode {
 
     public void spotPath2OnComplete()
     {
-        setChaseMode(true);
+        setChaseMode(true, 72);
         chaseTimer.reset();
 
     }
@@ -187,7 +196,7 @@ public class AutoAuto extends PurpleOpMode {
         updateVaccum();
 
         if (drive.isChasing() && chaseTimer.seconds() > CHASE_MAX_SEC) {
-            setChaseMode(false);
+            setChaseMode(false, 72);
         }
 
         if (saveTimer.milliseconds() > SAVE_INTERVAL_MS) {
@@ -207,11 +216,11 @@ public class AutoAuto extends PurpleOpMode {
      * Enables or disables the drive's chase behavior.
      * Call setChaseMode(true) from a path callback to begin chasing.
      */
-    public void setChaseMode(boolean enabled) {
+    public void setChaseMode(boolean enabled, double distGate) {
         if (enabled) {
             chaseTimer.reset();
         }
-        drive.setChase(enabled);
+        drive.setChase(enabled, distGate);
     }
 
     public void updateExplosher() {
@@ -248,7 +257,7 @@ public class AutoAuto extends PurpleOpMode {
 
     public void exploToggle(boolean on) {
         int motor1 = on ? Explosher.TARGET_RPM : 0;
-        int motor2 = on ? Explosher.TARGET_RPM : 0;
+        int motor2 = on ? Explosher.TARGET_RPM - 200 : 0;
         explosher.setRPM(1, motor1);
         explosher.setRPM(2, motor2);
     }

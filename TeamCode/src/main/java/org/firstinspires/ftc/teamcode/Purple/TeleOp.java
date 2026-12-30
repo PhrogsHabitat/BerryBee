@@ -158,7 +158,7 @@ public class TeleOp extends PurpleOpMode
 
 			// Small nudge to drop any latched hold target. Equivalent to the
 			// original ManualDrive.driveOrHold(follower, 0.05, 0.05, 0.05).
-			// (Scaled up so it survives DRIVE_POWER_SCALE deadbanding.)
+			// (Scaled up so it doesnt get stuck in DRIVE_POWER_SCALE deadbanding.)
 			drive.setInputs(0.1, 0.1, 0.1);
 			return;
 		}

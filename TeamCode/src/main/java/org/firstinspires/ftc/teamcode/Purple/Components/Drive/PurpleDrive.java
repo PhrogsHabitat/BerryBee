@@ -85,8 +85,8 @@ public class PurpleDrive
 	public static double INTAKE_DIST = 15.0;
 	public static double INTAKE_POWER = 0.6;
 
-	public static double MAX_POWER = 0.75;
-	public static double SEARCH_SPIN_POWER = 0.45;
+	public static double MAX_POWER = 0.9;
+	public static double SEARCH_SPIN_POWER = 0.6;
 	public static double TX_ALIGN_THRESHOLD = 10.0;
 	public static double STABLE_TX_TOLERANCE = 5.0;
 	public static double MAX_TARGET_TX_VELOCITY = 25.0;
@@ -111,12 +111,20 @@ public class PurpleDrive
 	public static double INTAKE_PUSH_DURATION_SEC = 0.8;
 	public static double CHASE_ATTEMPT_TIMEOUT_SEC = 3.5;
 	public static double CHASE_TIMEOUT_COOLDOWN_SEC = 2.5;
+	public static double CHASE_DISTANCE_GATE_IN = 72.0;
 
 	public static List<Obstacle> obstacles = new ArrayList<>(List.of(
+			// Hive
 			new Obstacle(46.5, 72, 10, 45),
+
+			// Right side of the field
 			new Obstacle(109, 71.5, 80, 142),
+
+			// Flowers
 			new Obstacle(2, 49, 10, 10),
-			new Obstacle(48.5, 142, 10, 10),
+			new Obstacle(48.5, 144, 10, 10),
+
+			// Center of the field
 			new Obstacle (71, 71, 50, 50),
 
 			// Corners of field
@@ -221,6 +229,7 @@ public class PurpleDrive
 	private double chaseStartTime = -10.0;
 	private double lastTimeoutTime = -10.0;
 	private double[] timedOutTargetPos = null;
+	private double distGate = CHASE_DISTANCE_GATE_IN;
 
 	private static class TargetCandidate {
 		final double tx;
@@ -376,6 +385,11 @@ public class PurpleDrive
 		mode = Mode.MANUAL;
 	}
 
+	public void chasePollen(double distanceGateInches) {
+		this.distGate = distanceGateInches;
+		chasePollen();
+	}
+
 	public void chasePollen() {
 		lastSeenTime = -10.0; lastUpdateTime = 0.0; lastTx = 0.0; lastDist = 0.0;
 		txVelocity = 0.0; distVelocity = 0.0; lastTurn = 0.0; lastForward = 0.0;
@@ -388,15 +402,34 @@ public class PurpleDrive
 		mode = Mode.CHASE;
 	}
 
+	public void chaseOn(double distanceGateInches) {
+		this.distGate = distanceGateInches;
+		chaseOn();
+	}
+
 	public void chaseOn() { if (mode != Mode.CHASE) chasePollen(); }
 	public void chaseOff() {
 		if (mode != Mode.CHASE) return;
 		if (pathManager != null) mode = Mode.PATH;
 		else mode = Mode.MANUAL;
 	}
+
+	public void setChase(boolean chasing, double distGate) {
+		this.distGate = distGate;
+		setChase(chasing);
+	}
+
 	public void setChase(boolean chasing) { if (chasing) chaseOn(); else chaseOff(); }
 	public void toggleChase() { setChase(!isChasing()); }
 	public boolean isChasing() { return mode == Mode.CHASE; }
+
+	public void setDistGate(double distanceInches) {
+		this.distGate = distanceInches;
+	}
+
+	public double getDistGate() {
+		return this.distGate;
+	}
 
 	public void startPath(PurpleChain chain, boolean holdEnd, Runnable onComplete) {
 		if (pathManager == null) pathManager = new PurplePathing(follower);
@@ -522,7 +555,9 @@ public class PurpleDrive
 		if (confidence > 0.0 && confidence < (confidence <= 1.0 ? 0.20 : 20.0)) return;
 
 		double dist = distanceToBall(tx, ty);
-		if (dist < 2.0 || dist > 150.0) return;
+		double gate = distGate > 0.0 ? distGate : CHASE_DISTANCE_GATE_IN;
+		double maxDist = gate > 0.0 ? gate : 150.0;
+		if (dist < 2.0 || dist > maxDist) return;
 		double[] pos = getTargetFieldPosition(tx, ty);
 		if (pos == null) return;
 

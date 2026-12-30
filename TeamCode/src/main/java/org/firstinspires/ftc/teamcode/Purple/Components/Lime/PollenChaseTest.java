@@ -12,7 +12,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.Purple.Components.Drive.PurpleDrive;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
 import org.firstinspires.ftc.teamcode.Purple.Components.Vaccum.Vaccum;
-import org.firstinspires.ftc.teamcode.Purple.Constants;
 import org.firstinspires.ftc.teamcode.Purple.Controls;
 import org.firstinspires.ftc.teamcode.Purple.Memory.PurpleMemory;
 import org.firstinspires.ftc.teamcode.Purple.Utils.DebugUtil;
@@ -34,7 +33,7 @@ public class PollenChaseTest extends PurpleOpMode
 	private static final String[] TUNE_PARAM_NAMES = {
 			"TURN_KP", "DRIVE_KP", "DRIVE_PRED_GAIN", "TX_TOLERANCE", "STOP_DIST_IN",
 			"MAX_POWER", "SEARCH_SPIN_POWER", "TX_ALIGN_THRESHOLD", "STABLE_TX_TOLERANCE", "MAX_TARGET_TX_VEL", "STABLE_TIME_SEC", "REVERSE_TURN", "CAMERA_PITCH_DEG",
-			"CAM_FWD_OFF_IN", "CAM_LAT_OFF_IN", "POLLEN_OBS_MARGIN", "INTAKE_PUSH_DUR", "ATTEMPT_TIMEOUT", "TIMEOUT_COOLDOWN"
+			"CAM_FWD_OFF_IN", "CAM_LAT_OFF_IN", "POLLEN_OBS_MARGIN", "INTAKE_PUSH_DUR", "ATTEMPT_TIMEOUT", "TIMEOUT_COOLDOWN", "DIST_GATE_IN"
 	};
 	private double stepSize = 0.005;
 	private final double[] STEP_SIZES = { 0.001, 0.005, 0.01, 0.05, 0.1, 1.0 };
@@ -230,6 +229,7 @@ public class PollenChaseTest extends PurpleOpMode
 				case 16: PurpleDrive.INTAKE_PUSH_DURATION_SEC = Math.max(0.1, PurpleDrive.INTAKE_PUSH_DURATION_SEC + change * 0.1); break;
 				case 17: PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = Math.max(0.5, PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC + change * 0.5); break;
 				case 18: PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = Math.max(0.5, PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC + change * 0.5); break;
+				case 19: drive.setDistGate(Math.max(0.0, drive.getDistGate() + change * 5.0)); break;
 			}
 		}
 
@@ -254,6 +254,7 @@ public class PollenChaseTest extends PurpleOpMode
 			PurpleDrive.INTAKE_PUSH_DURATION_SEC = 0.8;
 			PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = 3.5;
 			PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = 2.5;
+			drive.setDistGate(72.0);
 		}
 	}
 
@@ -300,7 +301,7 @@ public class PollenChaseTest extends PurpleOpMode
 		DebugUtil.logAdd("[SECOND BALL] SEEN: " + hasSecondBall + (hasSecondBall ? String.format(Locale.US, " | TX2: %.2f deg | TY2: %.2f deg | DIST2: %.2f in", secondTx, secondTy, secondDist) : ""));
 		DebugUtil.logAdd("[SECOND BALL MEMORY] STORED: " + hasSecondBallMemory + " | POS: " + secondBallPosStr);
 		DebugUtil.logAdd("[TARGET STABILITY] TX VEL: " + String.format(Locale.US, "%.1f deg/s", drive.txVelocity()) + " | STABLE: " + drive.targetIsStable() + " | ALIGN TOL: " + String.format(Locale.US, "%.1f deg", PurpleDrive.STABLE_TX_TOLERANCE));
-		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", PurpleDrive.STOP_DIST_IN) + ")");
+		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", PurpleDrive.STOP_DIST_IN) + " | Gate: " + String.format(Locale.US, "%.1f in", drive.getDistGate()) + ")");
 		DebugUtil.logAdd("[OBSTACLES] COUNT: " + PurpleDrive.obstacles.size() + " | AVOIDANCE: " + (PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED"));
 		DebugUtil.logAdd("[INPUT] Stick Y: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_y) + " | Stick X: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_x));
 

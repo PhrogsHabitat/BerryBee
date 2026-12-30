@@ -41,7 +41,7 @@ public class Explosher
 	public static double AIM_Y = 130;
 
 	public static int TARGET_RPM = 3100;
-	public static double NOMINAL_VOLTAGE = 12.5;
+	public static double NOMINAL_VOLTAGE = 12.8;
 
 	private VoltageSensor voltageSensor;
 
