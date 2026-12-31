@@ -7,6 +7,9 @@ import com.bylazar.field.Style;
 import com.bylazar.telemetry.PanelsTelemetry;
 import com.bylazar.telemetry.TelemetryManager;
 import com.pedropathing.math.Pose;
+import com.skeletonarmy.marrow.zones.Point;
+import com.skeletonarmy.marrow.zones.PolygonZone;
+import com.skeletonarmy.marrow.zones.Zone;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.Purple.Components.Drive.PurpleDrive;
@@ -33,7 +36,7 @@ public class PollenChaseTest extends PurpleOpMode
 	private static final String[] TUNE_PARAM_NAMES = {
 			"TURN_KP", "DRIVE_KP", "DRIVE_PRED_GAIN", "TX_TOLERANCE", "STOP_DIST_IN",
 			"MAX_POWER", "SEARCH_SPIN_POWER", "TX_ALIGN_THRESHOLD", "STABLE_TX_TOLERANCE", "MAX_TARGET_TX_VEL", "STABLE_TIME_SEC", "REVERSE_TURN", "CAMERA_PITCH_DEG",
-			"CAM_FWD_OFF_IN", "CAM_LAT_OFF_IN", "POLLEN_OBS_MARGIN", "INTAKE_PUSH_DUR", "ATTEMPT_TIMEOUT", "TIMEOUT_COOLDOWN", "DIST_GATE_IN"
+			"CAM_FWD_OFF_IN", "CAM_LAT_OFF_IN", "INTAKE_PUSH_DUR", "ATTEMPT_TIMEOUT", "TIMEOUT_COOLDOWN", "DIST_GATE_IN"
 	};
 	private double stepSize = 0.005;
 	private final double[] STEP_SIZES = { 0.001, 0.005, 0.01, 0.05, 0.1, 1.0 };
@@ -75,22 +78,22 @@ public class PollenChaseTest extends PurpleOpMode
 
 	public void addObstacle(double x, double y, double width, double height)
 	{
-		PurpleDrive.obstacles.add(new PurpleDrive.Obstacle(x, y, width, height));
+		drive.pathPlanner().addObstacle(new PolygonZone(new Point(x, y), width, height));
 	}
 
 	public void addObstacle(double x, double y, double size)
 	{
-		PurpleDrive.obstacles.add(new PurpleDrive.Obstacle(x, y, size));
+		drive.pathPlanner().addObstacle(new PolygonZone(new Point(x, y), size, size));
 	}
 
 	public void clearObstacles()
 	{
-		PurpleDrive.obstacles.clear();
+		drive.pathPlanner().clearObstacles();
 	}
 
-	public List<PurpleDrive.Obstacle> getObstacles()
+	public List<Zone> getObstacles()
 	{
-		return PurpleDrive.obstacles;
+		return drive.pathPlanner().getObstacles();
 	}
 
 	@Override
@@ -225,11 +228,10 @@ public class PollenChaseTest extends PurpleOpMode
 				case 12: PurpleDrive.CAMERA_PITCH_DEG = MathUtil.clamp(PurpleDrive.CAMERA_PITCH_DEG + change, -45.0, 85.0); break;
 				case 13: PurpleDrive.CAMERA_FORWARD_OFFSET_IN += change; break;
 				case 14: PurpleDrive.CAMERA_LATERAL_OFFSET_IN += change; break;
-				case 15: PurpleDrive.POLLEN_OBSTACLE_MARGIN = Math.max(0.0, PurpleDrive.POLLEN_OBSTACLE_MARGIN + change); break;
-				case 16: PurpleDrive.INTAKE_PUSH_DURATION_SEC = Math.max(0.1, PurpleDrive.INTAKE_PUSH_DURATION_SEC + change * 0.1); break;
-				case 17: PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = Math.max(0.5, PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC + change * 0.5); break;
-				case 18: PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = Math.max(0.5, PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC + change * 0.5); break;
-				case 19: drive.setDistGate(Math.max(0.0, drive.getDistGate() + change * 5.0)); break;
+				case 15: PurpleDrive.INTAKE_PUSH_DURATION_SEC = Math.max(0.1, PurpleDrive.INTAKE_PUSH_DURATION_SEC + change * 0.1); break;
+				case 16: PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = Math.max(0.5, PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC + change * 0.5); break;
+				case 17: PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = Math.max(0.5, PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC + change * 0.5); break;
+				case 18: drive.setDistGate(Math.max(0.0, drive.getDistGate() + change * 5.0)); break;
 			}
 		}
 
@@ -250,7 +252,6 @@ public class PollenChaseTest extends PurpleOpMode
 			PurpleDrive.CAMERA_PITCH_DEG = 35.0;
 			PurpleDrive.CAMERA_FORWARD_OFFSET_IN = 0.0;
 			PurpleDrive.CAMERA_LATERAL_OFFSET_IN = 0.0;
-			PurpleDrive.POLLEN_OBSTACLE_MARGIN = 4.0;
 			PurpleDrive.INTAKE_PUSH_DURATION_SEC = 0.8;
 			PurpleDrive.CHASE_ATTEMPT_TIMEOUT_SEC = 3.5;
 			PurpleDrive.CHASE_TIMEOUT_COOLDOWN_SEC = 2.5;
@@ -283,7 +284,7 @@ public class PollenChaseTest extends PurpleOpMode
 		double ty = LimeUtil.getTy();
 		double dist = drive.distanceToBall(tx, ty);
 		double[] targetPos = drive.getTargetFieldPosition(tx, ty);
-		boolean targetInObstacle = targetPos != null && PurpleDrive.isTargetInObstacle(targetPos[0], targetPos[1]);
+		boolean targetInObstacle = targetPos != null && drive.pathPlanner().contains(targetPos[0], targetPos[1]);
 
 		double secondTx = LimeUtil.getSecondTx();
 		double secondTy = LimeUtil.getSecondTy();
@@ -302,7 +303,7 @@ public class PollenChaseTest extends PurpleOpMode
 		DebugUtil.logAdd("[SECOND BALL MEMORY] STORED: " + hasSecondBallMemory + " | POS: " + secondBallPosStr);
 		DebugUtil.logAdd("[TARGET STABILITY] TX VEL: " + String.format(Locale.US, "%.1f deg/s", drive.txVelocity()) + " | STABLE: " + drive.targetIsStable() + " | ALIGN TOL: " + String.format(Locale.US, "%.1f deg", PurpleDrive.STABLE_TX_TOLERANCE));
 		DebugUtil.logAdd("[DISTANCE] ESTIMATED: " + String.format(Locale.US, "%.2f in", dist) + " (Stop Dist: " + String.format(Locale.US, "%.1f in", PurpleDrive.STOP_DIST_IN) + " | Gate: " + String.format(Locale.US, "%.1f in", drive.getDistGate()) + ")");
-		DebugUtil.logAdd("[OBSTACLES] COUNT: " + PurpleDrive.obstacles.size() + " | AVOIDANCE: " + (PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED"));
+		DebugUtil.logAdd("[MARROW] CONFIGURED ZONES: " + drive.pathPlanner().getObstacles().size());
 		DebugUtil.logAdd("[INPUT] Stick Y: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_y) + " | Stick X: " + String.format(Locale.US, "%.2f", gamepad1.left_stick_x));
 
 		DebugUtil.logAdd("--- RUNTIME TUNING (Driver 2 D-Pad & Bumpers) ---");
@@ -318,19 +319,15 @@ public class PollenChaseTest extends PurpleOpMode
 		Pose pose = drive.pose();
 
 		// Render Rectangular Obstacles on Panels Field Map
-		for (PurpleDrive.Obstacle obs : PurpleDrive.obstacles)
+		for (Zone zone : drive.pathPlanner().getObstacles())
 		{
-			double minX = obs.getMinX();
-			double maxX = obs.getMaxX();
-			double minY = obs.getMinY();
-			double maxY = obs.getMaxY();
-
-			panelsField.setStyle(obstacleStyle);
-			panelsField.moveCursor(minX, minY);
-			panelsField.line(maxX, minY);
-			panelsField.line(maxX, maxY);
-			panelsField.line(minX, maxY);
-			panelsField.line(minX, minY);
+			if (zone instanceof PolygonZone) {
+				Point[] corners = ((PolygonZone) zone).getCorners();
+				panelsField.setStyle(obstacleStyle);
+				panelsField.moveCursor(corners[0].getX(), corners[0].getY());
+				for (int i = 1; i < corners.length; i++) panelsField.line(corners[i].getX(), corners[i].getY());
+				panelsField.line(corners[0].getX(), corners[0].getY());
+			}
 		}
 
 		if (pose != null)
@@ -387,8 +384,7 @@ public class PollenChaseTest extends PurpleOpMode
 			panelsTelemetry.addData("Second Ball TX", LimeUtil.getSecondTx());
 			panelsTelemetry.addData("Second Ball TY", LimeUtil.getSecondTy());
 		}
-		panelsTelemetry.addData("Obstacle Avoidance", PurpleDrive.AVOID_OBSTACLES ? "ENABLED" : "DISABLED");
-		panelsTelemetry.addData("Obstacle Count", PurpleDrive.obstacles.size());
+		panelsTelemetry.addData("Marrow Path Zones", drive.pathPlanner().getObstacles().size());
 		panelsTelemetry.addData("Loop Time (ms)", getRuntime());
 
 		panelsField.update();

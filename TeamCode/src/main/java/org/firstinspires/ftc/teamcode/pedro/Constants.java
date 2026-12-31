@@ -3,7 +3,6 @@ package org.firstinspires.ftc.teamcode.pedro;
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.controllers.Controller;
-import com.pedropathing.drivetrain.Drivetrain;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Vector2D;
@@ -14,23 +13,16 @@ import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.teamcode.Purple.Components.Drive.AvoidanceDrivetrain;
 
 public class Constants {
 
     public static Follower create(HardwareMap h) {
-        Drivetrain base = new Mecanum(h, drivetrainConfig);
-        final Follower[] holder = new Follower[1];
-        Drivetrain avoided = new AvoidanceDrivetrain(base, () -> holder[0].pose());
-
         Follower follower = new Follower(
                 new PinpointLocalizer(h, localizerConfig),
-                avoided,
+                new Mecanum(h, drivetrainConfig),
                 new Foresight(foresightConfig)
         );
-        holder[0] = follower;
         return follower;
     }
 

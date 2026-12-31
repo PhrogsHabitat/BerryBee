@@ -57,7 +57,6 @@ public class AutoAuto extends PurpleOpMode {
 
         drive.setDistGate(121.5);
         drive.setPose(startPose);
-        PurpleDrive.setAvoidance(false); // Temporary so it can shoot preload without getting pushed away
         PurpleDrive.startLime(hardwareMap, Constants.BLUE_NECTOR);
 
         explosher = new Explosher(hardwareMap);
@@ -130,7 +129,6 @@ public class AutoAuto extends PurpleOpMode {
         shouldExplode = false;
         shouldFlick = false;
 
-        PurpleDrive.setAvoidance(true);
 
         setChaseMode(true, 72.0);
         chaseTimer.reset();

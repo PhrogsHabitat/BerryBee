@@ -9,6 +9,9 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class PurplePathing
 {
 	private final Follower follower;
+	private final MarrowPathPlanner planner;
+	private MarrowPathPlanner activePlanner;
+	private MarrowPathPlanner currentPlanner;
 
 	// Only need a wait timer now — no more duration/path timer.
 	private final ElapsedTime waitTimer = new ElapsedTime();
@@ -27,7 +30,14 @@ public class PurplePathing
 
 	public PurplePathing (Follower follower)
 	{
+		this(follower, new MarrowPathPlanner());
+	}
+
+	public PurplePathing (Follower follower, MarrowPathPlanner planner)
+	{
 		this.follower = follower;
+		this.planner = planner == null ? new MarrowPathPlanner() : planner;
+		this.activePlanner = this.planner;
 		this.waitTimer.reset();
 	}
 
@@ -38,6 +48,7 @@ public class PurplePathing
 		chainActive = false;
 		chainOnComplete = null;
 		currentChainIndex = 0;
+		activePlanner = planner;
 
 		startPathInternal(path, holdEnd);
 	}
@@ -51,6 +62,7 @@ public class PurplePathing
 		this.chainOnComplete = chainOnComplete;
 		this.chainActive = true;
 		this.currentHoldEnd = holdEnd;
+		this.activePlanner = chain.getPlanner() == null ? planner : chain.getPlanner();
 
 		startPathInternal(chain.getPaths().get(0), holdEnd);
 	}
@@ -59,6 +71,7 @@ public class PurplePathing
 	{
 		// keep Pedro updated
 		follower.update();
+		if (currentPlanner != null) currentPlanner.update(follower.pose());
 
 		if (currentPath == null) return;
 
@@ -119,6 +132,7 @@ public class PurplePathing
 	private void startPathInternal (PurplePath path, boolean holdEnd)
 	{
 		this.currentPath = path;
+		this.currentPlanner = path.getPlanner() == null ? activePlanner : path.getPlanner();
 		this.pathActive = true;
 		this.waitingAfterPath = false;
 
@@ -126,7 +140,7 @@ public class PurplePathing
 		path.runOnStart();
 
 		Pose startPose = follower.pose();
-		Path builtPath = path.buildPath(startPose);
+		Path builtPath = path.buildPath(startPose, currentPlanner);
 
 		follower.holdEnd.set(holdEnd);
 		follower.follow(builtPath);

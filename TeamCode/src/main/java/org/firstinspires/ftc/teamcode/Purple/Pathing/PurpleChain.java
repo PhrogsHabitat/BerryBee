@@ -14,6 +14,7 @@ public class PurpleChain
 {
 	private final List<PurplePath> paths;
 	private Runnable onComplete;
+	private MarrowPathPlanner planner;
 
 	/**
 	 * Construct a chain from a varargs list of PurplePath.
@@ -43,6 +44,15 @@ public class PurpleChain
 		this.paths.add(path);
 		return this;
 	}
+
+	/** Use one route model and obstacle set for all generated paths in this chain. */
+	public PurpleChain withPlanner (MarrowPathPlanner planner)
+	{
+		this.planner = planner;
+		return this;
+	}
+
+	public MarrowPathPlanner getPlanner () { return planner; }
 
 	/**
 	 * Set a chain-level onComplete callback that is invoked when all paths finish.

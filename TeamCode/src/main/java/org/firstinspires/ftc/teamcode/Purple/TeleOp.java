@@ -67,7 +67,6 @@ public class TeleOp extends PurpleOpMode
 
 		vaccum = new Vaccum(hardwareMap);
 		drive  = new PurpleDrive(hardwareMap, vaccum);
-		PurpleDrive.setAvoidance(false);
 
 		// Restore saved pose from Autonomous if present, otherwise fallback to DEFAULT_START
 		drive.restorePose(DEFAULT_START);

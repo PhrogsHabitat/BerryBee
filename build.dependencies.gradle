@@ -13,6 +13,8 @@ repositories {
 }
 
 dependencies {
+    // Marrow Weaver generates obstacle-clear routes that Pedro Pathing follows.
+    implementation 'com.skeletonarmyftc.marrow:core:1.2.5'
     implementation 'org.firstinspires.ftc:Inspection:12.0.0'
     implementation 'org.firstinspires.ftc:Blocks:12.0.0'
     implementation 'org.firstinspires.ftc:RobotCore:12.0.0'

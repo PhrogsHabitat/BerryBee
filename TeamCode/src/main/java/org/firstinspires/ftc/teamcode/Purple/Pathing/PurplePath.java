@@ -4,6 +4,7 @@ package org.firstinspires.ftc.teamcode.Purple.Pathing;
 import com.pedropathing.api.Paths;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
+import java.util.function.Function;
 
 public class PurplePath
 {
@@ -16,6 +17,10 @@ public class PurplePath
 	private final String name;
 	private final PathBuilder pathBuilder;
 	private final double waitTimeSec;
+	protected Pose destination;
+	protected Pose[] waypoints = new Pose[0];
+	private MarrowPathPlanner planner;
+	private Function<Pose, MarrowPathPlanner.RouteRequest> marrowRequestFactory;
 	private Path builtPath;
 	private Runnable onComplete;
 	private Runnable onStart;
@@ -37,8 +42,49 @@ public class PurplePath
 	/** Build (or rebuild) the underlying Path using the given start pose. */
 	public Path buildPath (Pose startPose)
 	{
-		this.builtPath = pathBuilder.build(startPose);
+		this.builtPath = buildPath(startPose, null);
 		return this.builtPath;
+	}
+
+	public Path buildPath (Pose startPose, MarrowPathPlanner defaultPlanner)
+	{
+		MarrowPathPlanner selectedPlanner = planner != null ? planner : defaultPlanner;
+		if (selectedPlanner != null && marrowRequestFactory != null)
+		{
+			this.builtPath = selectedPlanner.route(startPose, marrowRequestFactory.apply(startPose));
+		}
+		else if (selectedPlanner != null && destination != null)
+		{
+			this.builtPath = selectedPlanner.route(startPose, destination, waypoints);
+		}
+		else
+		{
+			this.builtPath = pathBuilder.build(startPose);
+		}
+		return this.builtPath;
+	}
+
+	public PurplePath withPlanner (MarrowPathPlanner planner)
+	{
+		this.planner = planner;
+		return this;
+	}
+
+	public MarrowPathPlanner getPlanner () { return planner; }
+
+	/** Build a path from a complete Marrow request (ordered or reorderable targets, endpoint, etc.). */
+	public static PurplePath weaver (String name,
+			Function<Pose, MarrowPathPlanner.RouteRequest> requestFactory, double waitTimeSec)
+	{
+		PurplePath path = new PurplePath(name, start -> null, waitTimeSec);
+		path.marrowRequestFactory = requestFactory;
+		return path;
+	}
+
+	public static PurplePath weaver (String name, MarrowPathPlanner planner,
+			Function<Pose, MarrowPathPlanner.RouteRequest> requestFactory, double waitTimeSec)
+	{
+		return weaver(name, requestFactory, waitTimeSec).withPlanner(planner);
 	}
 
 	public Path getPath () { return builtPath; }
@@ -92,6 +138,7 @@ public class PurplePath
 		public Line (String name, Pose endPose, double waitTimeSec)
 		{
 			super(name, start -> Paths.line(start, endPose).linear(start, endPose), waitTimeSec);
+			this.destination = endPose;
 		}
 
 		public Line (Pose endPose, double waitTimeSec)
@@ -106,6 +153,8 @@ public class PurplePath
 		public Curve (String name, Pose endPose, Pose controlPoint, double waitTimeSec)
 		{
 			super(name, start -> Paths.curve(start, controlPoint, endPose).linear(start, endPose), waitTimeSec);
+			this.destination = endPose;
+			this.waypoints = new Pose[]{controlPoint};
 		}
 
 		public Curve (Pose endPose, Pose controlPoint, double waitTimeSec)
