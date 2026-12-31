@@ -31,6 +31,7 @@ public class AutoAuto extends PurpleOpMode {
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
+    public boolean shouldBlock = true;
     public boolean shouldSuck = false;
 
     // Every pose declared by the Pedro export is emitted below, including start.
@@ -39,12 +40,11 @@ public class AutoAuto extends PurpleOpMode {
 
     private final Pose poseStartPose = new Pose(56, 8.5, Math.toRadians(270));
     private final Pose posePollenShoot = new Pose(62.5, 8.5, Math.toRadians(270));
-
-    private final Pose posePollenShoot2 = new Pose(62.5, 8.5, Math.toRadians(80));
+    private final Pose spotPose = new Pose(62.5, 8.5, Math.toRadians(80));
     private final Pose poseNectorPose1 = new Pose(10, 86, Math.toRadians(90));
     private final Pose poseNectorPose2 = new Pose(10, 95, Math.toRadians(90));
     private final Pose poseNectorShoot = new Pose(39, 125, Math.toRadians(128));
-    private final Pose poseNectorShoot2 = new Pose(39.01, 125, Math.toRadians(128));
+    private final Pose spotPose2 = new Pose(39.01, 125, Math.toRadians(128));
     private final Pose poseNectorPose3 = new Pose(20, 95, Math.toRadians(180));
     private final Pose poseNectorPose4 = new Pose(14, 95, Math.toRadians(180));
 
@@ -72,7 +72,7 @@ public class AutoAuto extends PurpleOpMode {
                 .onStart(() -> path1OnStart())
                 .onComplete(() -> path1OnComplete());
 
-        PurplePath spotPath = new PurplePath.Line("chase", posePollenShoot2, 1)
+        PurplePath spotPath = new PurplePath.Line("chase", spotPose, 1)
                 .onStart(() -> spotPathOnStart())
                 .onComplete(() -> spotPathOnComplete());
 
@@ -88,7 +88,7 @@ public class AutoAuto extends PurpleOpMode {
                 .onStart(() -> path4OnStart())
                 .onComplete(() -> path4OnComplete());
 
-        PurplePath spotPath2 = new PurplePath.Line("chase", poseNectorShoot2, 1.5)
+        PurplePath spotPath2 = new PurplePath.Line("chase", spotPose2, 1.5)
                 .onStart(() -> spotPath2OnStart())
                 .onComplete(() -> spotPath2OnComplete());
 
@@ -112,23 +112,23 @@ public class AutoAuto extends PurpleOpMode {
     }
 
     public void path1OnComplete() {
-        shouldFlick = true;
+        shouldBlock = false;
     }
 
     public void spotPathOnStart()
     {
-
+        // TODO: Add actions to run when this path completes.
     }
 
     public void spotPathOnComplete()
     {
-
+        // TODO: Add actions to run when this path completes.
     }
 
     public void path2OnStart()
     {
         shouldExplode = false;
-        shouldFlick = false;
+        shouldBlock = true;
 
         PurpleDrive.setAvoidance(true);
 
@@ -136,24 +136,29 @@ public class AutoAuto extends PurpleOpMode {
         chaseTimer.reset();
     }
 
-    public void path2OnComplete() {
+    public void path2OnComplete()
+    {
+        // TODO: Add actions to run when this path completes.
+    }
+
+    public void path3OnStart()
+    {
         shouldSuck = true;
     }
 
-    public void path3OnStart() {
-
-    }
-
-    public void path3OnComplete() {
+    public void path3OnComplete()
+    {
         shouldSuck = false;
         shouldExplode = true;
     }
 
-    public void path4OnStart() {
-
+    public void path4OnStart()
+    {
+        // TODO: Add actions to run when this path completes.
     }
 
-    public void path4OnComplete() {
+    public void path4OnComplete()
+    {
         shouldFlick = true;
     }
 
@@ -216,28 +221,41 @@ public class AutoAuto extends PurpleOpMode {
      * Enables or disables the drive's chase behavior.
      * Call setChaseMode(true) from a path callback to begin chasing.
      */
-    public void setChaseMode(boolean enabled, double distGate) {
+    public void setChaseMode(boolean enabled, double distGate)
+    {
         if (enabled) {
             chaseTimer.reset();
         }
         drive.setChase(enabled, distGate);
     }
 
-    public void updateExplosher() {
+    public void updateExplosher()
+    {
         exploToggle(shouldExplode);
     }
 
-    public void updateFingers() {
-        if (shouldFlick) {
+    public void updateFingers()
+    {
+        if (shouldFlick)
+        {
             gateToggle(Explosher.FLICKER, false);
-            if (flickTimer.milliseconds() > 1000) {
+            if (flickTimer.milliseconds() > 1000)
+            {
                 gateToggle(Explosher.FLICKER, true);
                 flickTimer.reset();
                 flickTimer.startTime();
             }
-            gateToggle(Explosher.BLOCKER, false);
-        } else {
+        }
+        else
+        {
             gateToggle(Explosher.FLICKER, true);
+        }
+
+        if (!shouldBlock)
+        {
+            gateToggle(Explosher.BLOCKER, false);
+        }
+        else {
             gateToggle(Explosher.BLOCKER, true);
         }
     }

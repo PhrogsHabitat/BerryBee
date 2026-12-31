@@ -8,6 +8,7 @@ import org.firstinspires.ftc.teamcode.Purple.Components.Drive.PurpleDrive;
 import org.firstinspires.ftc.teamcode.Purple.Components.Explosher.Explosher;
 import org.firstinspires.ftc.teamcode.Purple.Components.OpMode.PurpleOpMode;
 import org.firstinspires.ftc.teamcode.Purple.Components.Vaccum.Vaccum;
+import org.firstinspires.ftc.teamcode.Purple.Constants;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurpleChain;
 import org.firstinspires.ftc.teamcode.Purple.Pathing.PurplePath;
 import org.firstinspires.ftc.teamcode.Purple.Utils.DebugUtil;
@@ -23,13 +24,14 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
     public ElapsedTime flickTimer;
 
     private final ElapsedTime saveTimer = new ElapsedTime();
-    private static final long SAVE_INTERVAL_MS = 1000;
+    private static final long SAVE_INTERVAL_MS = 50;
 
     private final ElapsedTime chaseTimer = new ElapsedTime();
-    private static final double CHASE_MAX_SEC = 15.0;
+    private static final double CHASE_MAX_SEC = 5.0;
 
     public boolean shouldExplode = false;
     public boolean shouldFlick = false;
+    public boolean shouldBlock = true;
     public boolean shouldSuck = false;
 
     // Every pose declared by the Pedro export is emitted below, including start.
@@ -39,8 +41,11 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
     public void create() {
         vaccum = new Vaccum(hardwareMap);
         drive = new PurpleDrive(hardwareMap, vaccum);
+
+        drive.setDistGate(121.5);
         drive.setPose({{START_POSE}});
-        PurpleDrive.startLime(hardwareMap, 2);
+        PurpleDrive.setAvoidance(false); // Temporary so it can shoot preload without getting pushed away
+        PurpleDrive.startLime(hardwareMap, Constants.BLUE_NECTOR);
 
         explosher = new Explosher(hardwareMap);
         explosher.setGateState(Explosher.FLICKER, Explosher.GateState.PASS);
@@ -71,7 +76,7 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
         updateVaccum();
 
         if (drive.isChasing() && chaseTimer.seconds() > CHASE_MAX_SEC) {
-            setChaseMode(false);
+            setChaseMode(false, 72);
         }
 
         if (saveTimer.milliseconds() > SAVE_INTERVAL_MS) {
@@ -92,10 +97,14 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
      * Call setChaseMode(true) from a path callback to begin chasing.
      */
     public void setChaseMode(boolean enabled) {
+        setChaseMode(enabled, 72.0);
+    }
+
+    public void setChaseMode(boolean enabled, double distGate) {
         if (enabled) {
             chaseTimer.reset();
         }
-        drive.setChase(enabled);
+        drive.setChase(enabled, distGate);
     }
 
     public void updateExplosher() {
@@ -110,9 +119,13 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
                 flickTimer.reset();
                 flickTimer.startTime();
             }
-            gateToggle(Explosher.BLOCKER, false);
         } else {
             gateToggle(Explosher.FLICKER, true);
+        }
+
+        if (!shouldBlock) {
+            gateToggle(Explosher.BLOCKER, false);
+        } else {
             gateToggle(Explosher.BLOCKER, true);
         }
     }
@@ -131,8 +144,8 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
     }
 
     public void exploToggle(boolean on) {
-        int motor1 = on ? 2900 : 0;
-        int motor2 = on ? 2900 : 0;
+        int motor1 = on ? Explosher.TARGET_RPM : 0;
+        int motor2 = on ? Explosher.TARGET_RPM - 200 : 0;
         explosher.setRPM(1, motor1);
         explosher.setRPM(2, motor2);
     }
@@ -144,7 +157,6 @@ public class {{CLASS_NAME}} extends PurpleOpMode {
     @Override
     public void destroy() {
         if (drive != null) {
-            drive.savePose();
             drive.destroy();
         }
     }

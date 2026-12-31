@@ -34,6 +34,21 @@ public class PurpleDrive
 
 	public enum Mode { MANUAL, FALLBACK, SNAP, PATH, CHASE, HOLD, ZEROING }
 	public enum SnapType { POLLEN, NECTAR }
+	public enum TrackedBall { FIRST, SECOND }
+
+	public static TrackedBall TRACKED_BALL_TARGET = TrackedBall.SECOND;
+
+	public static void setTrackedBallTarget(TrackedBall target) {
+		TRACKED_BALL_TARGET = target;
+	}
+
+	public static TrackedBall getTrackedBallTarget() {
+		return TRACKED_BALL_TARGET;
+	}
+
+	public static void setTrackIndex(int index) {
+		TRACKED_BALL_TARGET = (index <= 1) ? TrackedBall.FIRST : TrackedBall.SECOND;
+	}
 
 	public static class Obstacle
 	{
@@ -222,8 +237,8 @@ public class PurpleDrive
 	private boolean targetIsStable = false;
 	private double alignedStartTime = -1.0;
 
-	private double[] secondBallFieldPos = null;
-	private double secondBallTime = -10.0;
+	private double[] trackedBallFieldPos = null;
+	private double trackedBallTime = -10.0;
 	private double lastSearchSpinDir = 1.0;
 
 	private double chaseStartTime = -10.0;
@@ -325,8 +340,10 @@ public class PurpleDrive
 	public double distVelocity() { return distVelocity; }
 	public boolean targetIsStable() { return targetIsStable; }
 	public double alignedStartTime() { return alignedStartTime; }
-	public double[] secondBallFieldPos() { return secondBallFieldPos; }
-	public boolean hasSecondBallMemory() { return secondBallFieldPos != null; }
+	public double[] trackedBallFieldPos() { return trackedBallFieldPos; }
+	public boolean hasTrackedBallMemory() { return trackedBallFieldPos != null; }
+	public double[] secondBallFieldPos() { return trackedBallFieldPos; }
+	public boolean hasSecondBallMemory() { return trackedBallFieldPos != null; }
 
 	public void setInputs(double forward, double strafe, double turn) {
 		this.inputForward = forward;
@@ -395,8 +412,8 @@ public class PurpleDrive
 		txVelocity = 0.0; distVelocity = 0.0; lastTurn = 0.0; lastForward = 0.0;
 		targetIsStable = false; alignedStartTime = -1.0;
 		chaseStartTime = -10.0; lastTimeoutTime = -10.0; timedOutTargetPos = null;
-		if (runtime.seconds() - secondBallTime > 10.0) {
-			secondBallFieldPos = null; secondBallTime = -10.0;
+		if (runtime.seconds() - trackedBallTime > 10.0) {
+			trackedBallFieldPos = null; trackedBallTime = -10.0;
 		}
 		lastSearchSpinDir = SEARCH_SPIN_POWER < 0.0 ? -1.0 : 1.0;
 		mode = Mode.CHASE;
@@ -503,6 +520,9 @@ public class PurpleDrive
 
 	public void update() {
 		latestMode = this.mode;
+
+		// Continuously track vision target candidates and update ball memory even outside CHASE mode
+		updateTargetCandidates();
 
 		if (vaccum != null) vaccum.update();
 
@@ -620,20 +640,19 @@ public class PurpleDrive
 			}
 
 			if (!candidates.isEmpty()) {
-				// Closest ball is always primary. Remember the second-closest
-				// ball's field position for search mode; keep that memory when
-				// only one ball remains visible.
+				// Closest ball is primary (index 0). Track configured target index in memory.
 				candidates.sort((a, b) -> Double.compare(a.dist, b.dist));
 
-				if (candidates.size() >= 2) {
-					secondBallFieldPos = candidates.get(1).fieldPos.clone();
-					secondBallTime = now;
+				int targetIndex = (TRACKED_BALL_TARGET == TrackedBall.FIRST) ? 0 : 1;
+				if (candidates.size() > targetIndex) {
+					trackedBallFieldPos = candidates.get(targetIndex).fieldPos.clone();
+					trackedBallTime = now;
 				}
 			}
 		}
 
-		if (secondBallFieldPos != null && (now - secondBallTime > 10.0)) {
-			secondBallFieldPos = null;
+		if (trackedBallFieldPos != null && (now - trackedBallTime > 10.0)) {
+			trackedBallFieldPos = null;
 		}
 
 		return candidates;
@@ -762,15 +781,15 @@ public class PurpleDrive
 				targetIsStable = false;
 				alignedStartTime = -1.0;
 
-				// If we remember a second ball, pick the initial search spin direction
-				// toward where it was last seen, then consume the memory so we proceed with
-				// smooth searching in that direction without oscillating back and forth.
-				if (secondBallFieldPos != null) {
-					if (now - secondBallTime <= 10.0 && !isTargetInObstacle(secondBallFieldPos[0], secondBallFieldPos[1])) {
+				// If we remember a target ball position in memory (1st or 2nd ball based on TRACKED_BALL_TARGET),
+				// pick the initial search spin direction toward where it was last seen, then consume the memory
+				// so we proceed with smooth searching in that direction without oscillating back and forth.
+				if (trackedBallFieldPos != null) {
+					if (now - trackedBallTime <= 10.0 && !isTargetInObstacle(trackedBallFieldPos[0], trackedBallFieldPos[1])) {
 						Pose currentPose = follower.pose();
 						if (currentPose != null) {
-							double dx = secondBallFieldPos[0] - currentPose.x();
-							double dy = secondBallFieldPos[1] - currentPose.y();
+							double dx = trackedBallFieldPos[0] - currentPose.x();
+							double dy = trackedBallFieldPos[1] - currentPose.y();
 							double angleToBall = Math.atan2(dy, dx);
 							double angleError = MathUtil.normalizeAngle(angleToBall - currentPose.heading());
 
@@ -782,7 +801,7 @@ public class PurpleDrive
 							}
 						}
 					}
-					secondBallFieldPos = null;
+					trackedBallFieldPos = null;
 				}
 
 				double spinPower = Math.abs(SEARCH_SPIN_POWER) * lastSearchSpinDir;

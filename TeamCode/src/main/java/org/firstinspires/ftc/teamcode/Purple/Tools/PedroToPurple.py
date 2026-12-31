@@ -259,9 +259,17 @@ def make_path_code(
     callbacks: list[str] = []
     path_names: list[str] = []
 
+    used_var_names: set[str] = set()
     for index, segment in enumerate(segments, start=1):
-        variable = f"path{index}"
-        path_names.append(variable)
+        raw_name = segment.name.strip() if segment.name else ""
+        if raw_name and java_identifier(raw_name) and raw_name not in used_var_names:
+            var_name = raw_name
+        else:
+            var_name = f"path{index}"
+        used_var_names.add(var_name)
+        callback_prefix = f"path{index}"
+
+        path_names.append(var_name)
 
         mapped_points = [mapped.get(point, point) for point in segment.points]
         end_pose = (
@@ -282,15 +290,15 @@ def make_path_code(
             path_ctor = f'new PurplePath.Line("{segment.name}", {end_pose}, 0.0)'
 
         builders.append(
-            f"        PurplePath {variable} = {path_ctor}\n"
-            f"                .onStart(() -> {variable}OnStart())\n"
-            f"                .onComplete(() -> {variable}OnComplete());"
+            f"        PurplePath {var_name} = {path_ctor}\n"
+            f"                .onStart(() -> {callback_prefix}OnStart())\n"
+            f"                .onComplete(() -> {callback_prefix}OnComplete());"
         )
         callbacks.append(
-            f"    public void {variable}OnStart() {{\n"
+            f"    public void {callback_prefix}OnStart() {{\n"
             "        // TODO: Add actions to run when this path starts.\n"
             "    }\n\n"
-            f"    public void {variable}OnComplete() {{\n"
+            f"    public void {callback_prefix}OnComplete() {{\n"
             "        // TODO: Add actions to run when this path completes.\n"
             "    }"
         )
